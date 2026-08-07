@@ -1,0 +1,6 @@
+<Project>
+  <!-- Change this only if BricsCAD is installed somewhere else. -->
+  <PropertyGroup>
+    <BricsCadDir Condition="'$(BricsCadDir)' == ''">C:\Program Files\Bricsys\BricsCAD V26 en_US</BricsCadDir>
+  </PropertyGroup>
+</Project>
