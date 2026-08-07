@@ -26,8 +26,7 @@ namespace ContinuousBeam.BricsCAD
         {
             Document document = Application.DocumentManager.MdiActiveDocument;
             Editor editor = document.Editor;
-            editor.WriteMessage("\nContinuous Beam Calculator: development build loaded.");
-            editor.WriteMessage("\nNext command under development: CBEAMCALC.");
+            editor.WriteMessage("\nContinuous Beam Calculator v0.2: block-reader and reaction solver loaded.");
         }
 
         [CommandMethod("CBEAMCALC")]
@@ -53,6 +52,8 @@ namespace ContinuousBeam.BricsCAD
 
                 BeamAnalysisResult result = new BeamSolver().Solve(model);
                 editor.WriteMessage("\n--- Continuous Beam Results (linear elastic) ---");
+                editor.WriteMessage($"\nRead: {model.Supports.Count} supports, {model.PointLoads.Count} point loads, {model.DistributedLoads.Count} distributed loads.");
+                editor.WriteMessage($"\nTotal applied vertical load = {TotalAppliedLoad(model):0.###} kN (down).");
                 for (int node = 0; node < result.NodePositionsMm.Count; node++)
                 {
                     if (System.Math.Abs(result.VerticalReactionsKn[node]) > 1e-7)
@@ -66,6 +67,16 @@ namespace ContinuousBeam.BricsCAD
             {
                 editor.WriteMessage("\nCBEAMCALC error: " + exception.Message);
             }
+        }
+
+        private static double TotalAppliedLoad(BeamModel model)
+        {
+            double total = 0.0;
+            foreach (var pointLoad in model.PointLoads) total += pointLoad.LoadKn;
+            foreach (var distributedLoad in model.DistributedLoads)
+                total += (distributedLoad.StartKnPerMm + distributedLoad.EndKnPerMm) *
+                         (distributedLoad.EndMm - distributedLoad.StartMm) / 2.0;
+            return total;
         }
     }
 }
