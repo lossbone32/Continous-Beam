@@ -19,12 +19,14 @@ namespace ContinuousBeam.Core.Analysis
 
     public sealed class BeamDiagrams
     {
-        internal BeamDiagrams(IReadOnlyList<DiagramPoint> shearKn, IReadOnlyList<DiagramPoint> momentKnM)
+        internal BeamDiagrams(IReadOnlyList<DiagramPoint> deflectionMm, IReadOnlyList<DiagramPoint> shearKn, IReadOnlyList<DiagramPoint> momentKnM)
         {
+            DeflectionMm = deflectionMm;
             ShearKn = shearKn;
             MomentKnM = momentKnM;
         }
 
+        public IReadOnlyList<DiagramPoint> DeflectionMm { get; }
         public IReadOnlyList<DiagramPoint> ShearKn { get; }
         public IReadOnlyList<DiagramPoint> MomentKnM { get; }
     }
@@ -41,6 +43,7 @@ namespace ContinuousBeam.Core.Analysis
             if (samplesPerInterval < 2) throw new ArgumentOutOfRangeException(nameof(samplesPerInterval));
 
             List<double> events = BuildEventPositions(model, result);
+            var deflection = new List<DiagramPoint>();
             var shear = new List<DiagramPoint>();
             var moment = new List<DiagramPoint>();
 
@@ -51,6 +54,7 @@ namespace ContinuousBeam.Core.Analysis
                 double shearAfter = ShearAt(model, result, x, includeConcentratedAtX: true);
                 AddIfDifferent(shear, x, shearBefore);
                 AddIfDifferent(shear, x, shearAfter);
+                AddIfDifferent(deflection, x, DeflectionAt(result, x));
                 AddIfDifferent(moment, x, MomentAt(model, result, x) / 1000.0);
 
                 if (eventIndex == events.Count - 1) continue;
@@ -59,11 +63,12 @@ namespace ContinuousBeam.Core.Analysis
                 {
                     double interiorX = x + (next - x) * sample / samplesPerInterval;
                     AddIfDifferent(shear, interiorX, ShearAt(model, result, interiorX, includeConcentratedAtX: true));
+                    AddIfDifferent(deflection, interiorX, DeflectionAt(result, interiorX));
                     AddIfDifferent(moment, interiorX, MomentAt(model, result, interiorX) / 1000.0);
                 }
             }
 
-            return new BeamDiagrams(shear, moment);
+            return new BeamDiagrams(deflection, shear, moment);
         }
 
         private static List<double> BuildEventPositions(BeamModel model, BeamAnalysisResult result)
@@ -112,6 +117,26 @@ namespace ContinuousBeam.Core.Analysis
             foreach (LinearDistributedLoad distributedLoad in model.DistributedLoads)
                 moment -= DistributedMomentTo(distributedLoad, x);
             return moment;
+        }
+
+        private static double DeflectionAt(BeamAnalysisResult result, double x)
+        {
+            IReadOnlyList<double> nodes = result.NodePositionsMm;
+            if (x <= nodes[0] + Tolerance) return result.DisplacementMm[0];
+            int element = 0;
+            while (element < nodes.Count - 2 && x > nodes[element + 1] + Tolerance) element++;
+
+            double start = nodes[element];
+            double length = nodes[element + 1] - start;
+            double r = (x - start) / length;
+            double r2 = r * r;
+            double r3 = r2 * r;
+            double n1 = 1.0 - 3.0 * r2 + 2.0 * r3;
+            double n2 = length * (r - 2.0 * r2 + r3);
+            double n3 = 3.0 * r2 - 2.0 * r3;
+            double n4 = length * (-r2 + r3);
+            return n1 * result.DisplacementMm[element] + n2 * result.RotationsRad[element] +
+                   n3 * result.DisplacementMm[element + 1] + n4 * result.RotationsRad[element + 1];
         }
 
         private static bool IsLeftOfOrAt(double itemPosition, double x, bool includeAt)
