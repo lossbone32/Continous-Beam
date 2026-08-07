@@ -1,6 +1,6 @@
 # Continuous Beam Calculator for BricsCAD
 
-This is a BricsCAD V26, C# / .NET Framework 4.8 plug-in project. Its future output is `ContinuousBeam.BricsCAD.dll`; it is loaded in BricsCAD with `NETLOAD`.
+This is a BricsCAD V26, C# / .NET 8 plug-in project. Its future output is `ContinuousBeam.BricsCAD.dll`; it is loaded in BricsCAD with `NETLOAD`.
 
 `BM4.lsp` remains a useful reference for reading the existing beam, support, and load blocks. The new C# plug-in will read those same drafting blocks but will calculate and draw the results itself.
 
@@ -17,13 +17,15 @@ Keeping the solver separate means we can test the engineering mathematics withou
 
 ## One-time development setup
 
-1. Install **Visual Studio 2022 Community** with the **.NET desktop development** workload.
-2. In Visual Studio Installer, ensure the **.NET Framework 4.8 targeting/developer pack** is selected.
+1. Install **Visual Studio 2022 Community** with the **.NET desktop development** workload, or use the installed .NET 8 SDK from the command line.
+2. Ensure the **.NET 8 Desktop Runtime (x64)** is installed for BricsCAD to load the completed plug-in.
 3. Open both `.csproj` files in Visual Studio or add them to a new blank solution.
 4. Build the `ContinuousBeam.BricsCAD` project with the `Debug | Any CPU` configuration.
 5. In BricsCAD run `NETLOAD`, select `ContinuousBeam.BricsCAD.dll`, then run `CBEAMABOUT`.
 
 The BricsCAD API references point to the locally installed `BrxMgd.dll` and `TD_Mgd.dll`. They must not be copied beside the plug-in DLL.
+
+BricsCAD V26 moved from .NET Framework to a .NET 8 plugin host. This project deliberately targets `net8.0-windows`; it is not compatible with BricsCAD V25 or older.
 
 ## Analysis-unit convention
 
