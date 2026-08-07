@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Teigha.DatabaseServices;
+using Teigha.Runtime;
+using ContinuousBeam.Core.Model;
+
+namespace ContinuousBeam.BricsCAD
+{
+    internal sealed class BeamBlockReader
+    {
+        public BeamModel Read(IEnumerable<ObjectId> selectedObjectIds, Transaction transaction)
+        {
+            BlockReference? dummy = null;
+            string? dummyDefinition = null;
+            var supports = new List<Support>();
+            var pointLoads = new List<PointLoad>();
+            var distributedLoads = new List<LinearDistributedLoad>();
+
+            foreach (ObjectId selectedObjectId in selectedObjectIds)
+            {
+                var block = transaction.GetObject(selectedObjectId, OpenMode.ForRead) as BlockReference;
+                if (block == null) continue;
+
+                string name = EffectiveName(block, transaction).ToUpperInvariant();
+                if (name.Contains("DUMMY"))
+                {
+                    if (dummy != null) throw new InvalidOperationException("Select exactly one Dummy beam-properties block.");
+                    dummy = block;
+                    dummyDefinition = Attribute(block, transaction, "DUMMY_DEF");
+                }
+                else if (name == "PIN SUPPORT" || name.StartsWith("RPB", StringComparison.Ordinal) ||
+                         block.Layer.Equals("PERISTATICS_BEARING", StringComparison.OrdinalIgnoreCase))
+                {
+                    supports.Add(new Support(block.Position.X, restrainVertical: true, restrainRotation: false));
+                }
+                else if (name == "FIXED SUPPORT")
+                {
+                    supports.Add(new Support(block.Position.X, restrainVertical: true, restrainRotation: true));
+                }
+                else if (name == "SINGLE LOAD")
+                {
+                    pointLoads.Add(new PointLoad(block.Position.X, RequiredNumber(Attribute(block, transaction, "VALUE"), "Single Load VALUE")));
+                }
+                else if (name.Contains("DISTRIBUTEDLOAD"))
+                {
+                    double length = RequiredDynamicNumber(block, "Length");
+                    distributedLoads.Add(new LinearDistributedLoad(
+                        block.Position.X,
+                        block.Position.X + length,
+                        RequiredNumber(Attribute(block, transaction, "Q"), "DistributedLoad Q") / 1000.0,
+                        RequiredNumber(Attribute(block, transaction, "Q"), "DistributedLoad Q") / 1000.0));
+                }
+                else if (name.Contains("TRIANGULARLOAD"))
+                {
+                    double length = RequiredDynamicNumber(block, "Length");
+                    double qMaximum = RequiredNumber(Attribute(block, transaction, "QMAX"), "TriangularLoad QMAX") / 1000.0;
+                    if (length >= 0.0)
+                        distributedLoads.Add(new LinearDistributedLoad(block.Position.X, block.Position.X + length, qMaximum, 0.0));
+                    else
+                        distributedLoads.Add(new LinearDistributedLoad(block.Position.X + length, block.Position.X, 0.0, qMaximum));
+                }
+            }
+
+            if (dummy == null) throw new InvalidOperationException("Select one Dummy beam-properties block.");
+            if (string.IsNullOrWhiteSpace(dummyDefinition)) throw new InvalidOperationException("Dummy block has no DUMMY_DEF attribute.");
+            double beamLength = RequiredDynamicNumber(dummy, "Abstand");
+            if (beamLength <= 0.0) throw new InvalidOperationException("Dummy block length (Abstand) must be greater than zero.");
+
+            double beamStart = dummy.Position.X;
+            var model = new BeamModel
+            {
+                LengthMm = beamLength,
+                EiKnMm2 = ReadEiKnMm2(dummyDefinition)
+            };
+
+            foreach (Support support in supports)
+                model.Supports.Add(new Support(support.PositionMm - beamStart, support.RestrainVertical, support.RestrainRotation));
+            foreach (PointLoad load in pointLoads)
+                model.PointLoads.Add(new PointLoad(load.PositionMm - beamStart, load.LoadKn));
+            foreach (LinearDistributedLoad load in distributedLoads)
+                model.DistributedLoads.Add(new LinearDistributedLoad(
+                    load.StartMm - beamStart, load.EndMm - beamStart, load.StartKnPerMm, load.EndKnPerMm));
+            return model;
+        }
+
+        private static string EffectiveName(BlockReference block, Transaction transaction)
+        {
+            ObjectId definitionId = block.IsDynamicBlock ? block.DynamicBlockTableRecord : block.BlockTableRecord;
+            var definition = (BlockTableRecord)transaction.GetObject(definitionId, OpenMode.ForRead);
+            return definition.Name;
+        }
+
+        private static string? Attribute(BlockReference block, Transaction transaction, string tag)
+        {
+            foreach (ObjectId attributeId in block.AttributeCollection)
+            {
+                var attribute = transaction.GetObject(attributeId, OpenMode.ForRead) as AttributeReference;
+                if (attribute != null && attribute.Tag.Equals(tag, StringComparison.OrdinalIgnoreCase)) return attribute.TextString;
+            }
+            return null;
+        }
+
+        private static double RequiredDynamicNumber(BlockReference block, string propertyName)
+        {
+            foreach (DynamicBlockReferenceProperty property in block.DynamicBlockReferencePropertyCollection)
+            {
+                if (property.PropertyName.Equals(propertyName, StringComparison.OrdinalIgnoreCase) && property.Value is IConvertible value)
+                    return value.ToDouble(CultureInfo.InvariantCulture);
+            }
+            throw new InvalidOperationException("Block '" + block.Name + "' has no numeric dynamic property '" + propertyName + "'.");
+        }
+
+        private static double ReadEiKnMm2(string definition)
+        {
+            double? explicitEi = NumberAfterKey(definition, "EI");
+            if (explicitEi.HasValue) return explicitEi.Value * 1_000_000.0; // DUMMY_DEF EI is kN.m².
+
+            double? modulus = NumberAfterKey(definition, "PE") ?? NumberAfterKey(definition, "E");
+            double? inertia = NumberAfterKey(definition, "PI") ?? NumberAfterKey(definition, "I");
+            if (!modulus.HasValue || !inertia.HasValue)
+                throw new InvalidOperationException("DUMMY_DEF needs PE and PI (or E and I), or an explicit EI value.");
+            return modulus.Value * inertia.Value * 10.0; // N/mm² × cm⁴ = 10 kN.mm².
+        }
+
+        private static double RequiredNumber(string? text, string label)
+        {
+            if (string.IsNullOrWhiteSpace(text) || !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+                throw new InvalidOperationException(label + " must be a number using a decimal point.");
+            return value;
+        }
+
+        private static double? NumberAfterKey(string text, string key)
+        {
+            int index = text.IndexOf(key + "=", StringComparison.OrdinalIgnoreCase);
+            if (index < 0) return null;
+            index += key.Length + 1;
+            int end = index;
+            while (end < text.Length && "+-0123456789.eE".IndexOf(text[end]) >= 0) end++;
+            return double.TryParse(text.Substring(index, end - index), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                ? value
+                : null;
+        }
+    }
+}
