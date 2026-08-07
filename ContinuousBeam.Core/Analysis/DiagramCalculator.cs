@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using ContinuousBeam.Core.Model;
+
+namespace ContinuousBeam.Core.Analysis
+{
+    public sealed class DiagramPoint
+    {
+        public DiagramPoint(double positionMm, double value)
+        {
+            PositionMm = positionMm;
+            Value = value;
+        }
+
+        public double PositionMm { get; }
+        public double Value { get; }
+    }
+
+    public sealed class BeamDiagrams
+    {
+        internal BeamDiagrams(IReadOnlyList<DiagramPoint> shearKn, IReadOnlyList<DiagramPoint> momentKnM)
+        {
+            ShearKn = shearKn;
+            MomentKnM = momentKnM;
+        }
+
+        public IReadOnlyList<DiagramPoint> ShearKn { get; }
+        public IReadOnlyList<DiagramPoint> MomentKnM { get; }
+    }
+
+    /// <summary>Builds diagram ordinates from the solved reactions and entered vertical loads.</summary>
+    public sealed class DiagramCalculator
+    {
+        private const double Tolerance = 1e-6;
+
+        public BeamDiagrams Calculate(BeamModel model, BeamAnalysisResult result, int samplesPerInterval = 24)
+        {
+            if (model == null) throw new ArgumentNullException(nameof(model));
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            if (samplesPerInterval < 2) throw new ArgumentOutOfRangeException(nameof(samplesPerInterval));
+
+            List<double> events = BuildEventPositions(model, result);
+            var shear = new List<DiagramPoint>();
+            var moment = new List<DiagramPoint>();
+
+            for (int eventIndex = 0; eventIndex < events.Count; eventIndex++)
+            {
+                double x = events[eventIndex];
+                double shearBefore = ShearAt(model, result, x, includeConcentratedAtX: false);
+                double shearAfter = ShearAt(model, result, x, includeConcentratedAtX: true);
+                AddIfDifferent(shear, x, shearBefore);
+                AddIfDifferent(shear, x, shearAfter);
+                AddIfDifferent(moment, x, MomentAt(model, result, x) / 1000.0);
+
+                if (eventIndex == events.Count - 1) continue;
+                double next = events[eventIndex + 1];
+                for (int sample = 1; sample < samplesPerInterval; sample++)
+                {
+                    double interiorX = x + (next - x) * sample / samplesPerInterval;
+                    AddIfDifferent(shear, interiorX, ShearAt(model, result, interiorX, includeConcentratedAtX: true));
+                    AddIfDifferent(moment, interiorX, MomentAt(model, result, interiorX) / 1000.0);
+                }
+            }
+
+            return new BeamDiagrams(shear, moment);
+        }
+
+        private static List<double> BuildEventPositions(BeamModel model, BeamAnalysisResult result)
+        {
+            var positions = new List<double> { 0.0, model.LengthMm };
+            positions.AddRange(result.NodePositionsMm);
+            positions.AddRange(model.PointLoads.Select(load => load.PositionMm));
+            positions.AddRange(model.DistributedLoads.SelectMany(load => new[] { load.StartMm, load.EndMm }));
+            return positions.OrderBy(position => position).Aggregate(new List<double>(), (unique, position) =>
+            {
+                if (unique.Count == 0 || Math.Abs(unique[unique.Count - 1] - position) > Tolerance) unique.Add(position);
+                return unique;
+            });
+        }
+
+        private static double ShearAt(BeamModel model, BeamAnalysisResult result, double x, bool includeConcentratedAtX)
+        {
+            double shear = 0.0;
+            for (int node = 0; node < result.NodePositionsMm.Count; node++)
+            {
+                if (IsLeftOfOrAt(result.NodePositionsMm[node], x, includeConcentratedAtX))
+                    shear += result.VerticalReactionsKn[node];
+            }
+            foreach (PointLoad pointLoad in model.PointLoads)
+            {
+                if (IsLeftOfOrAt(pointLoad.PositionMm, x, includeConcentratedAtX)) shear -= pointLoad.LoadKn;
+            }
+            foreach (LinearDistributedLoad distributedLoad in model.DistributedLoads)
+                shear -= DistributedResultantTo(distributedLoad, x);
+            return shear;
+        }
+
+        private static double MomentAt(BeamModel model, BeamAnalysisResult result, double x)
+        {
+            double moment = 0.0;
+            for (int node = 0; node < result.NodePositionsMm.Count; node++)
+            {
+                double lever = x - result.NodePositionsMm[node];
+                if (lever > Tolerance) moment += result.VerticalReactionsKn[node] * lever;
+            }
+            foreach (PointLoad pointLoad in model.PointLoads)
+            {
+                double lever = x - pointLoad.PositionMm;
+                if (lever > Tolerance) moment -= pointLoad.LoadKn * lever;
+            }
+            foreach (LinearDistributedLoad distributedLoad in model.DistributedLoads)
+                moment -= DistributedMomentTo(distributedLoad, x);
+            return moment;
+        }
+
+        private static bool IsLeftOfOrAt(double itemPosition, double x, bool includeAt)
+        {
+            return itemPosition < x - Tolerance || (includeAt && Math.Abs(itemPosition - x) <= Tolerance);
+        }
+
+        private static double DistributedResultantTo(LinearDistributedLoad load, double x)
+        {
+            if (x <= load.StartMm + Tolerance) return 0.0;
+            double length = Math.Min(x, load.EndMm) - load.StartMm;
+            if (length <= 0.0) return 0.0;
+            double slope = (load.EndKnPerMm - load.StartKnPerMm) / (load.EndMm - load.StartMm);
+            return load.StartKnPerMm * length + slope * length * length / 2.0;
+        }
+
+        private static double DistributedMomentTo(LinearDistributedLoad load, double x)
+        {
+            if (x <= load.StartMm + Tolerance) return 0.0;
+            double length = Math.Min(x, load.EndMm) - load.StartMm;
+            if (length <= 0.0) return 0.0;
+            double distanceToStart = x - load.StartMm;
+            double slope = (load.EndKnPerMm - load.StartKnPerMm) / (load.EndMm - load.StartMm);
+            return load.StartKnPerMm * (distanceToStart * length - length * length / 2.0) +
+                   slope * (distanceToStart * length * length / 2.0 - length * length * length / 3.0);
+        }
+
+        private static void AddIfDifferent(ICollection<DiagramPoint> points, double x, double value)
+        {
+            points.Add(new DiagramPoint(x, value));
+        }
+    }
+}

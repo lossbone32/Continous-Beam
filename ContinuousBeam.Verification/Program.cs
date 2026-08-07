@@ -14,6 +14,7 @@ namespace ContinuousBeam.Verification
             {
                 SimplySupportedCentrePointLoad();
                 SimplySupportedUniformLoad();
+                SimplySupportedUniformLoadDiagram();
                 FixedCantileverPointLoad();
                 Console.WriteLine("All continuous-beam verification cases passed.");
                 return 0;
@@ -55,6 +56,19 @@ namespace ContinuousBeam.Verification
             BeamAnalysisResult result = new BeamSolver().Solve(beam);
             AssertNear(10.0, result.VerticalReactionsKn[0], "cantilever: vertical reaction");
             AssertNear(60.0, result.ReactionMomentsKnMm[0] / 1000.0, "cantilever: fixed-end moment");
+        }
+
+        private static void SimplySupportedUniformLoadDiagram()
+        {
+            var beam = NewBeam(6000.0);
+            beam.Supports.Add(new Support(0.0, true, false));
+            beam.Supports.Add(new Support(6000.0, true, false));
+            beam.DistributedLoads.Add(new LinearDistributedLoad(0.0, 6000.0, 0.01, 0.01));
+            BeamAnalysisResult result = new BeamSolver().Solve(beam);
+            BeamDiagrams diagrams = new DiagramCalculator().Calculate(beam, result);
+            double maximumMoment = double.NegativeInfinity;
+            foreach (DiagramPoint point in diagrams.MomentKnM) maximumMoment = Math.Max(maximumMoment, point.Value);
+            AssertNear(45.0, maximumMoment, "uniform load diagram: maximum moment");
         }
 
         private static BeamModel NewBeam(double lengthMm) => new BeamModel { LengthMm = lengthMm, EiKnMm2 = Ei };

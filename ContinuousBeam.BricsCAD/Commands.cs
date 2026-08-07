@@ -26,7 +26,7 @@ namespace ContinuousBeam.BricsCAD
         {
             Document document = Application.DocumentManager.MdiActiveDocument;
             Editor editor = document.Editor;
-            editor.WriteMessage("\nContinuous Beam Calculator v0.2: block-reader and reaction solver loaded.");
+            editor.WriteMessage("\nContinuous Beam Calculator v0.3: reactions, shear and moment diagrams loaded.");
         }
 
         [CommandMethod("CBEAMCALC")]
@@ -44,13 +44,16 @@ namespace ContinuousBeam.BricsCAD
             try
             {
                 BeamModel model;
+                var reader = new BeamBlockReader();
                 using (var transaction = document.Database.TransactionManager.StartTransaction())
                 {
-                    model = new BeamBlockReader().Read(selection.Value.GetObjectIds(), transaction);
+                    model = reader.Read(selection.Value.GetObjectIds(), transaction);
                     transaction.Commit();
                 }
 
                 BeamAnalysisResult result = new BeamSolver().Solve(model);
+                BeamDiagrams diagrams = new DiagramCalculator().Calculate(model, result);
+                new CadDiagramRenderer().Draw(document.Database, reader.BeamOrigin, model, diagrams);
                 editor.WriteMessage("\n--- Continuous Beam Results (linear elastic) ---");
                 editor.WriteMessage($"\nRead: {model.Supports.Count} supports, {model.PointLoads.Count} point loads, {model.DistributedLoads.Count} distributed loads.");
                 editor.WriteMessage($"\nTotal applied vertical load = {TotalAppliedLoad(model):0.###} kN (down).");
@@ -62,6 +65,7 @@ namespace ContinuousBeam.BricsCAD
                         editor.WriteMessage($"\nM @ {result.NodePositionsMm[node]:0.###} mm = {result.ReactionMomentsKnMm[node] / 1000.0:0.###} kN.m");
                 }
                 editor.WriteMessage($"\nSum of vertical reactions = {result.TotalVerticalReactionKn:0.###} kN.");
+                editor.WriteMessage("\nShear and moment diagrams were drawn on CB-SHEAR and CB-MOMENT layers.");
             }
             catch (System.Exception exception)
             {

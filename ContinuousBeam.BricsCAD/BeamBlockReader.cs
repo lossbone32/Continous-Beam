@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Teigha.DatabaseServices;
+using Teigha.Geometry;
 using Teigha.Runtime;
 using ContinuousBeam.Core.Model;
 
@@ -9,6 +10,8 @@ namespace ContinuousBeam.BricsCAD
 {
     internal sealed class BeamBlockReader
     {
+        public Point3d BeamOrigin { get; private set; } = Point3d.Origin;
+
         public BeamModel Read(IEnumerable<ObjectId> selectedObjectIds, Transaction transaction)
         {
             BlockReference? dummy = null;
@@ -68,6 +71,7 @@ namespace ContinuousBeam.BricsCAD
             if (beamLength <= 0.0) throw new InvalidOperationException("Dummy block length (Abstand) must be greater than zero.");
 
             double beamStart = dummy.Position.X;
+            BeamOrigin = dummy.Position;
             var model = new BeamModel
             {
                 LengthMm = beamLength,
