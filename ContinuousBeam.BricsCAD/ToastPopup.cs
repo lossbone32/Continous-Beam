@@ -25,12 +25,18 @@ namespace ContinuousBeam.BricsCAD
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             TopMost = true;
-            BackColor = Color.Black;
-            TransparencyKey = Color.Black;   // pixels left this colour show the desktop through
+            // A plain opaque card, not a colour-keyed "transparent" window: TransparencyKey is a
+            // known source of blank/invisible popups on some GPU drivers and remote-desktop
+            // sessions. ToastArt already paints this same colour as its own background, so
+            // dropping the transparency trick changes nothing visually.
+            BackColor = Color.FromArgb(24, 24, 28);
             ClientSize = new Size(ToastArt.Width, ToastArt.Height);
             DoubleBuffered = true;
 
-            Rectangle workingArea = Screen.PrimaryScreen.WorkingArea;
+            // The monitor under the cursor, not always Screen.PrimaryScreen: on a multi-monitor
+            // setup a popup on the "primary" screen while the user works on a secondary one is
+            // as good as invisible.
+            Rectangle workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
             Location = new Point(workingArea.Right - Width - 24, workingArea.Bottom - Height - 24);
 
             animationTimer = new System.Windows.Forms.Timer { Interval = FrameIntervalMs };
@@ -41,6 +47,11 @@ namespace ContinuousBeam.BricsCAD
         {
             var popup = new ToastPopup(message);
             popup.Show();
+            popup.Activate();
+            popup.Refresh();
+            // Nudges the message pump so the first frame paints immediately instead of waiting
+            // for BricsCAD's own idle cycle to get around to it.
+            Application.DoEvents();
             popup.animationTimer.Start();
         }
 
@@ -59,7 +70,7 @@ namespace ContinuousBeam.BricsCAD
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            ToastArt.Draw(e.Graphics, Color.Black, elapsedMs / (double)TotalDurationMs, message);
+            ToastArt.Draw(e.Graphics, BackColor, elapsedMs / (double)TotalDurationMs, message);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

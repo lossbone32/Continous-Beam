@@ -69,12 +69,24 @@ namespace ContinuousBeam.BricsCAD
                 editor.WriteMessage($"\nMaximum deflection = {MaximumDownwardDeflection(diagrams):0.###} mm (down).");
                 if (renderer.ReplacedPreviousResult)
                     editor.WriteMessage("\nReplaced the previous result block for this beam; other beams in the drawing were left untouched.");
-                editor.WriteMessage("\nReactions, deflection, shear and moment were drawn as a single block at the beam origin.");
-                ToastPopup.ShowFor("Results are drawn!");
+                editor.WriteMessage("\nReactions, deflection, shear and moment were drawn as their own blocks at the beam origin.");
             }
             catch (System.Exception exception)
             {
                 editor.WriteMessage("\nCBEAMCALC error: " + exception.Message);
+                return;
+            }
+
+            // Isolated from the drawing above: a popup failure (e.g. an unavailable STA
+            // apartment or display session) must never be reported as a CBEAMCALC failure when
+            // the beam itself was drawn successfully.
+            try
+            {
+                ToastPopup.ShowFor("Results are drawn!");
+            }
+            catch (System.Exception exception)
+            {
+                editor.WriteMessage("\nResult popup did not show (" + exception.GetType().Name + ": " + exception.Message + ").");
             }
         }
 

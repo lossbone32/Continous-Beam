@@ -18,12 +18,16 @@ namespace ContinuousBeam.BricsCAD
     /// each band is ticked, labelled in white, and the two ticks are joined by a vertical
     /// bracket so the band's range reads at a glance.
     ///
-    /// Everything drawn by one Draw() call lives inside a single block, named after the source
-    /// Dummy block's stable handle. A second CBEAMCALC on the same beam replaces just that
-    /// block, so recalculating one beam never disturbs another beam's results in the same
-    /// drawing. Each beam's reaction arrows get their own accent colour chosen deterministically
-    /// from its handle, so multiple beams stay visually distinguishable at the arrows even
-    /// though every label is plain white and the sign convention never changes.
+    /// Each element — one reaction's arrow and labels, one band's axis/fills/ticks — is its own
+    /// block, so they can be moved, copied or exploded independently. Every element belonging to
+    /// one beam shares a name prefix built from the source Dummy block's stable handle
+    /// ("CB-&lt;handle&gt;-REACTION-0", "CB-&lt;handle&gt;-BAND-SHEAR", ...); a second CBEAMCALC on the
+    /// same beam clears every block under that prefix before redrawing, so recalculating one
+    /// beam never disturbs another beam's elements in the same drawing, and a changed support
+    /// count (more or fewer reactions than last time) can't leave orphaned blocks behind. Each
+    /// beam's reaction arrows get their own accent colour chosen deterministically from its
+    /// handle, so multiple beams stay visually distinguishable at the arrows even though every
+    /// label is plain white and the sign convention never changes.
     /// </summary>
     internal sealed class CadDiagramRenderer
     {
@@ -33,7 +37,6 @@ namespace ContinuousBeam.BricsCAD
         private const string MomentLayer = "CB-MOMENT";
         private const string TextLayer = "CB-RESULT-TEXT";
         private const string ReactionsLayer = "CB-REACTIONS";
-        private const string BlockNamePrefix = "CB-RESULT-";
 
         private const short AxisColour = 8;       // grey datum lines
         private const short TextColour = 7;       // white - every label, uniformly
@@ -47,7 +50,7 @@ namespace ContinuousBeam.BricsCAD
 
         private const double Epsilon = 1e-7;
 
-        /// <summary>True if the last <see cref="Draw"/> replaced an earlier result block for the same beam.</summary>
+        /// <summary>True if the last <see cref="Draw"/> cleared earlier elements for the same beam.</summary>
         public bool ReplacedPreviousResult { get; private set; }
 
         public void Draw(Database database, Point3d beamOrigin, Handle beamHandle, BeamModel model,
@@ -74,12 +77,12 @@ namespace ContinuousBeam.BricsCAD
             // so a sagging span reads as a positive number, like the other two bands.
             Band[] bands =
             {
-                new Band("Deformations", "mm", diagrams.DeflectionMm, DeflectionLayer, -1.0, CurveColour),
-                new Band("Shear Forces", "kN", diagrams.ShearKn, ShearLayer, 1.0, null),
-                new Band("Moments", "kNm", diagrams.MomentKnM, MomentLayer, 1.0, null)
+                new Band("DEFLECTION", "Deformations", "mm", diagrams.DeflectionMm, DeflectionLayer, -1.0, CurveColour),
+                new Band("SHEAR", "Shear Forces", "kN", diagrams.ShearKn, ShearLayer, 1.0, null),
+                new Band("MOMENT", "Moments", "kNm", diagrams.MomentKnM, MomentLayer, 1.0, null)
             };
 
-            string blockName = BlockNamePrefix + beamHandle;
+            string prefix = "CB-" + beamHandle + "-";
 
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
@@ -90,28 +93,52 @@ namespace ContinuousBeam.BricsCAD
                 EnsureLayer(database, transaction, TextLayer, TextColour);
                 EnsureLayer(database, transaction, ReactionsLayer, TextColour);
 
-                // Replace, never stack: a second CBEAMCALC on this beam must not overlay the
-                // first run, but must also leave every other beam's result block untouched.
-                ReplacedPreviousResult = ReplaceBlockDefinition(database, transaction, blockName, out BlockTableRecord block);
+                // Clear every element belonging to this beam first: a second CBEAMCALC on the
+                // same beam must not overlay the first run, and clearing by prefix (rather than
+                // replacing named blocks one-for-one) means a support count that changed since
+                // the last run can't leave an orphaned reaction block behind. Other beams' blocks
+                // live under a different prefix and are never touched.
+                ReplacedPreviousResult = ClearElementsWithPrefix(database, transaction, prefix);
 
-                DrawReactions(block, transaction, result, reactionArrowLength, textHeight, accent);
+                int reactionIndex = 0;
+                for (int node = 0; node < result.NodePositionsMm.Count; node++)
+                {
+                    if (Math.Abs(result.VerticalReactionsKn[node]) <= 1e-7) continue;
+                    string name = prefix + "REACTION-" + reactionIndex;
+                    BlockTableRecord reactionBlock = CreateBlock(database, transaction, name);
+                    DrawOneReaction(reactionBlock, transaction, result, node, reactionArrowLength, textHeight, accent);
+                    // Base point at the arrow tip (the support's actual location), not at the
+                    // beam origin: rescaling this block reference then grows the arrow and its
+                    // labels outward from the tip instead of dragging the tip off the support.
+                    double supportX = result.NodePositionsMm[node];
+                    InsertBlockReference(database, transaction, reactionBlock,
+                        new Point3d(beamOrigin.X + supportX, beamOrigin.Y, beamOrigin.Z));
+                    reactionIndex++;
+                }
 
                 for (int index = 0; index < bands.Length; index++)
                 {
-                    DrawBand(block, transaction, bands[index], firstDatumY - index * pitch,
-                             length, halfHeight, textHeight);
+                    double datumY = firstDatumY - index * pitch;
+                    string name = prefix + "BAND-" + bands[index].Key;
+                    BlockTableRecord bandBlock = CreateBlock(database, transaction, name);
+                    DrawBand(bandBlock, transaction, bands[index], length, halfHeight, textHeight);
+                    // Base point on the band's own datum line (left end), not at beam-soffit
+                    // level: rescaling then grows the diagram from its own axis instead of
+                    // sliding it away from the beam.
+                    InsertBlockReference(database, transaction, bandBlock,
+                        new Point3d(beamOrigin.X, beamOrigin.Y + datumY, beamOrigin.Z));
                 }
 
-                InsertBlockReference(database, transaction, blockName, beamOrigin);
                 transaction.Commit();
             }
         }
 
         private sealed class Band
         {
-            public Band(string title, string unit, IReadOnlyList<DiagramPoint> points, string layer,
+            public Band(string key, string title, string unit, IReadOnlyList<DiagramPoint> points, string layer,
                         double factor, short? outlineColour)
             {
+                Key = key;
                 Title = title;
                 Unit = unit;
                 Layer = layer;
@@ -126,6 +153,7 @@ namespace ContinuousBeam.BricsCAD
                 Points = scaled;
             }
 
+            public string Key { get; }
             public string Title { get; }
             public string Unit { get; }
             public string Layer { get; }
@@ -134,35 +162,30 @@ namespace ContinuousBeam.BricsCAD
         }
 
         /// <summary>
-        /// Draws an upward arrow at every support with a non-zero reaction, tip touching the
-        /// beam soffit (local y = 0), labelled with the reaction and, if the support is fixed
-        /// against rotation, the reaction moment beneath it.
+        /// Draws one support's upward reaction arrow, tip touching the beam soffit (local
+        /// y = 0), labelled with the reaction and, if the support is fixed against rotation,
+        /// the reaction moment beneath it.
         /// </summary>
-        private static void DrawReactions(BlockTableRecord block, Transaction transaction, BeamAnalysisResult result,
-                                          double arrowLength, double textHeight, short accent)
+        private static void DrawOneReaction(BlockTableRecord block, Transaction transaction, BeamAnalysisResult result,
+                                            int node, double arrowLength, double textHeight, short accent)
         {
             double headLength = arrowLength * 0.28;
             double headWidth = headLength * 0.65;
 
-            for (int node = 0; node < result.NodePositionsMm.Count; node++)
+            double reaction = result.VerticalReactionsKn[node];
+            double x = result.NodePositionsMm[node];
+            double tailY = -arrowLength;
+            DrawUpArrow(block, transaction, x, tailY, 0.0, headLength, headWidth, ReactionsLayer, accent);
+            DrawText(block, transaction, new Point3d(x, tailY - textHeight * 0.5, 0.0),
+                     FormatValue(reaction) + " kN", textHeight,
+                     TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
+
+            double moment = result.ReactionMomentsKnMm[node];
+            if (Math.Abs(moment) > 1e-4)
             {
-                double reaction = result.VerticalReactionsKn[node];
-                if (Math.Abs(reaction) <= 1e-7) continue;
-
-                double x = result.NodePositionsMm[node];
-                double tailY = -arrowLength;
-                DrawUpArrow(block, transaction, x, tailY, 0.0, headLength, headWidth, ReactionsLayer, accent);
-                DrawText(block, transaction, new Point3d(x, tailY - textHeight * 0.5, 0.0),
-                         FormatValue(reaction) + " kN", textHeight,
+                DrawText(block, transaction, new Point3d(x, tailY - textHeight * 1.9, 0.0),
+                         "M=" + FormatValue(moment / 1000.0) + " kNm", textHeight,
                          TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
-
-                double moment = result.ReactionMomentsKnMm[node];
-                if (Math.Abs(moment) > 1e-4)
-                {
-                    DrawText(block, transaction, new Point3d(x, tailY - textHeight * 1.9, 0.0),
-                             "M=" + FormatValue(moment / 1000.0) + " kNm", textHeight,
-                             TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
-                }
             }
         }
 
@@ -423,40 +446,48 @@ namespace ContinuousBeam.BricsCAD
         }
 
         /// <summary>
-        /// Erases the previous result block for this beam, if any, together with its insertion,
-        /// then creates a fresh empty block definition with the same name ready to populate.
-        /// Other beams' result blocks are untouched because they live under different names.
+        /// Erases every block (and its insertion) whose name starts with the given prefix.
+        /// Called once per <see cref="Draw"/> before any of this run's elements are created, so
+        /// a beam whose support count changed since the last run can't leave a stale reaction
+        /// block behind — nothing from this beam survives a recalculation, run count included.
         /// </summary>
-        private static bool ReplaceBlockDefinition(Database database, Transaction transaction, string blockName,
-                                                    out BlockTableRecord block)
+        private static bool ClearElementsWithPrefix(Database database, Transaction transaction, string prefix)
         {
             var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
-            bool replaced = false;
-
-            if (blockTable.Has(blockName))
+            var doomed = new List<ObjectId>();
+            foreach (ObjectId id in blockTable)
             {
-                var oldBlock = (BlockTableRecord)transaction.GetObject(blockTable[blockName], OpenMode.ForWrite);
+                var candidate = (BlockTableRecord)transaction.GetObject(id, OpenMode.ForRead);
+                if (candidate.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) doomed.Add(id);
+            }
+
+            foreach (ObjectId id in doomed)
+            {
+                var oldBlock = (BlockTableRecord)transaction.GetObject(id, OpenMode.ForWrite);
                 foreach (ObjectId referenceId in oldBlock.GetBlockReferenceIds(true, false))
                 {
                     var oldReference = (Entity)transaction.GetObject(referenceId, OpenMode.ForWrite);
                     oldReference.Erase();
                 }
                 oldBlock.Erase();
-                replaced = true;
             }
-
-            blockTable.UpgradeOpen();
-            block = new BlockTableRecord { Name = blockName };
-            blockTable.Add(block);
-            transaction.AddNewlyCreatedDBObject(block, true);
-            return replaced;
+            return doomed.Count > 0;
         }
 
-        private static void InsertBlockReference(Database database, Transaction transaction, string blockName, Point3d position)
+        private static BlockTableRecord CreateBlock(Database database, Transaction transaction, string name)
+        {
+            var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForWrite);
+            var block = new BlockTableRecord { Name = name };
+            blockTable.Add(block);
+            transaction.AddNewlyCreatedDBObject(block, true);
+            return block;
+        }
+
+        private static void InsertBlockReference(Database database, Transaction transaction, BlockTableRecord block, Point3d position)
         {
             var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
             var modelSpace = (BlockTableRecord)transaction.GetObject(blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
-            var reference = new BlockReference(position, blockTable[blockName]);
+            var reference = new BlockReference(position, block.ObjectId);
             modelSpace.AppendEntity(reference);
             transaction.AddNewlyCreatedDBObject(reference, true);
         }

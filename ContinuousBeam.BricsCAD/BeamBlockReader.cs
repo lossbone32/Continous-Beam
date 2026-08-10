@@ -10,6 +10,8 @@ namespace ContinuousBeam.BricsCAD
 {
     internal sealed class BeamBlockReader
     {
+        private const double FixedEndToleranceMm = 1.0;
+
         public Point3d BeamOrigin { get; private set; } = Point3d.Origin;
 
         // Identifies this beam across recalculations so its drawn result can be replaced
@@ -37,14 +39,19 @@ namespace ContinuousBeam.BricsCAD
                     dummy = block;
                     dummyDefinition = Attribute(block, transaction, "DUMMY_DEF");
                 }
+                // Checked before the pin/layer fallback below: a fixed support ("Fixed Support",
+                // "SUP_FIXED", ...) is drawn on the same PERIstatics_Bearing layer as a pin
+                // support (RPB_10), so matching by layer first silently dropped its rotational
+                // restraint — a cantilever with no restraint anywhere is a mechanism, and the
+                // solver would return a blown-up, near-singular "solution" instead of erroring.
+                else if (name.Contains("FIXED"))
+                {
+                    supports.Add(new Support(block.Position.X, restrainVertical: true, restrainRotation: true));
+                }
                 else if (name == "PIN SUPPORT" || name.StartsWith("RPB", StringComparison.Ordinal) ||
                          block.Layer.Equals("PERISTATICS_BEARING", StringComparison.OrdinalIgnoreCase))
                 {
                     supports.Add(new Support(block.Position.X, restrainVertical: true, restrainRotation: false));
-                }
-                else if (name == "FIXED SUPPORT")
-                {
-                    supports.Add(new Support(block.Position.X, restrainVertical: true, restrainRotation: true));
                 }
                 else if (name == "SINGLE LOAD")
                 {
@@ -86,7 +93,18 @@ namespace ContinuousBeam.BricsCAD
             };
 
             foreach (Support support in supports)
-                model.Supports.Add(new Support(support.PositionMm - beamStart, support.RestrainVertical, support.RestrainRotation));
+            {
+                double relativePositionMm = support.PositionMm - beamStart;
+                if (support.RestrainRotation)
+                {
+                    bool atLeftEnd = Math.Abs(relativePositionMm) <= FixedEndToleranceMm;
+                    bool atRightEnd = Math.Abs(relativePositionMm - beamLength) <= FixedEndToleranceMm;
+                    if (!atLeftEnd && !atRightEnd)
+                        throw new InvalidOperationException(
+                            "A fixed support must sit at the left or right end of the beam, not partway along it.");
+                }
+                model.Supports.Add(new Support(relativePositionMm, support.RestrainVertical, support.RestrainRotation));
+            }
             foreach (PointLoad load in pointLoads)
                 model.PointLoads.Add(new PointLoad(load.PositionMm - beamStart, load.LoadKn));
             foreach (LinearDistributedLoad load in distributedLoads)

@@ -17,6 +17,7 @@ namespace ContinuousBeam.Verification
                 SimplySupportedUniformLoadDiagram();
                 SimplySupportedUniformLoadDeflection();
                 FixedCantileverPointLoad();
+                FixedCantileverUniformLoad();
                 Console.WriteLine("All continuous-beam verification cases passed.");
                 return 0;
             }
@@ -57,6 +58,29 @@ namespace ContinuousBeam.Verification
             BeamAnalysisResult result = new BeamSolver().Solve(beam);
             AssertNear(10.0, ReactionAt(result, 0.0), "cantilever: vertical reaction");
             AssertNear(60.0, MomentAt(result, 0.0) / 1000.0, "cantilever: fixed-end moment");
+        }
+
+        // Guards the fixed-support classification bug: a fixed support misread as a pin (no
+        // rotational restraint) turns a cantilever into a mechanism, and the solver returns a
+        // blown-up, near-singular "solution" instead of erroring. This pins down the correct,
+        // finite result for a UDL cantilever so that regression shows up as a failed assertion,
+        // not an astronomical number nobody notices.
+        private static void FixedCantileverUniformLoad()
+        {
+            var beam = NewBeam(1800.0);
+            beam.Supports.Add(new Support(0.0, true, true));
+            beam.DistributedLoads.Add(new LinearDistributedLoad(0.0, 1800.0, 0.01, 0.01));
+            BeamAnalysisResult result = new BeamSolver().Solve(beam);
+            BeamDiagrams diagrams = new DiagramCalculator().Calculate(beam, result);
+
+            AssertNear(18.0, ReactionAt(result, 0.0), "UDL cantilever: vertical reaction");
+            AssertNear(16.2, MomentAt(result, 0.0) / 1000.0, "UDL cantilever: fixed-end moment");
+
+            double tipDeflection = 0.0;
+            foreach (DiagramPoint point in diagrams.DeflectionMm) tipDeflection = Math.Min(tipDeflection, point.Value);
+            // wL^4 / 8EI
+            double exact = -0.01 * Math.Pow(1800.0, 4.0) / (8.0 * Ei);
+            AssertNear(exact, tipDeflection, "UDL cantilever: tip deflection", 1e-4);
         }
 
         private static void SimplySupportedUniformLoadDeflection()
