@@ -12,6 +12,11 @@ namespace ContinuousBeam.BricsCAD
     {
         public Point3d BeamOrigin { get; private set; } = Point3d.Origin;
 
+        // Identifies this beam across recalculations so its drawn result can be replaced
+        // without touching any other beam's result in the same drawing. A block's handle is
+        // stable even if the beam is later moved or renamed.
+        public Handle BeamHandle { get; private set; }
+
         public BeamModel Read(IEnumerable<ObjectId> selectedObjectIds, Transaction transaction)
         {
             BlockReference? dummy = null;
@@ -48,11 +53,12 @@ namespace ContinuousBeam.BricsCAD
                 else if (name.Contains("DISTRIBUTEDLOAD"))
                 {
                     double length = RequiredDynamicNumber(block, "Length");
-                    distributedLoads.Add(new LinearDistributedLoad(
-                        block.Position.X,
-                        block.Position.X + length,
-                        RequiredNumber(Attribute(block, transaction, "Q"), "DistributedLoad Q") / 1000.0,
-                        RequiredNumber(Attribute(block, transaction, "Q"), "DistributedLoad Q") / 1000.0));
+                    double q = RequiredNumber(Attribute(block, transaction, "Q"), "DistributedLoad Q") / 1000.0;
+                    // A mirrored dynamic block reports a negative Length; order the extents so the
+                    // solver never sees a load running right to left.
+                    double start = Math.Min(block.Position.X, block.Position.X + length);
+                    double end = Math.Max(block.Position.X, block.Position.X + length);
+                    distributedLoads.Add(new LinearDistributedLoad(start, end, q, q));
                 }
                 else if (name.Contains("TRIANGULARLOAD"))
                 {
@@ -72,6 +78,7 @@ namespace ContinuousBeam.BricsCAD
 
             double beamStart = dummy.Position.X;
             BeamOrigin = dummy.Position;
+            BeamHandle = dummy.Handle;
             var model = new BeamModel
             {
                 LengthMm = beamLength,

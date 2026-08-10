@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Teigha.Colors;
 using Teigha.DatabaseServices;
 using Teigha.Geometry;
@@ -8,93 +9,440 @@ using ContinuousBeam.Core.Model;
 
 namespace ContinuousBeam.BricsCAD
 {
+    /// <summary>
+    /// Draws reactions above, and deflection, shear and moment as three stacked bands below,
+    /// the beam. Every band uses the same convention: a positive ordinate is plotted below its
+    /// datum and filled blue, a negative ordinate is plotted above and filled red. The extreme
+    /// ordinate of each band is ticked and labelled at the left margin.
+    ///
+    /// Everything drawn by one Draw() call lives inside a single block, named after the source
+    /// Dummy block's stable handle. A second CBEAMCALC on the same beam replaces just that
+    /// block, so recalculating one beam never disturbs another beam's results in the same
+    /// drawing. Each beam also gets its own accent colour (titles, tick labels, reaction
+    /// arrows) chosen deterministically from its handle, so multiple beams stay visually
+    /// distinguishable; the red/blue sign convention on the diagrams themselves never changes.
+    /// </summary>
     internal sealed class CadDiagramRenderer
     {
         private const string AxisLayer = "CB-DIAGRAM-AXIS";
+        private const string DeflectionLayer = "CB-DEFLECTION";
         private const string ShearLayer = "CB-SHEAR";
         private const string MomentLayer = "CB-MOMENT";
         private const string TextLayer = "CB-RESULT-TEXT";
+        private const string ReactionsLayer = "CB-REACTIONS";
+        private const string BlockNamePrefix = "CB-RESULT-";
 
-        public void Draw(Database database, Point3d beamOrigin, BeamModel model, BeamDiagrams diagrams)
+        private const short AxisColour = 8;       // grey datum lines
+        private const short LabelColour = 2;      // yellow layer default; overridden per-beam below
+        private const short AboveColour = 1;      // red   - ordinate plotted above the datum
+        private const short BelowColour = 5;      // blue  - ordinate plotted below the datum
+        private const short CurveColour = 7;      // white - outline of the deflected shape
+
+        // Deliberately excludes red, blue, white, grey and black so a beam's accent colour is
+        // never confused with the fixed sign colours or the neutral axis/curve colours.
+        private static readonly short[] AccentPalette = { 2, 3, 4, 6, 30, 140, 92, 213, 170, 50 };
+
+        private const double Epsilon = 1e-7;
+
+        /// <summary>True if the last <see cref="Draw"/> replaced an earlier result block for the same beam.</summary>
+        public bool ReplacedPreviousResult { get; private set; }
+
+        public void Draw(Database database, Point3d beamOrigin, Handle beamHandle, BeamModel model,
+                         BeamAnalysisResult result, BeamDiagrams diagrams)
         {
+            if (database == null) throw new ArgumentNullException(nameof(database));
+            if (model == null) throw new ArgumentNullException(nameof(model));
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            if (diagrams == null) throw new ArgumentNullException(nameof(diagrams));
+
+            // Every dimension is a fraction of the span, so the sheet looks the same for a
+            // 4 m and a 40 m beam.
+            double length = model.LengthMm;
+            double halfHeight = length * 0.06;    // largest excursion either side of a datum
+            double pitch = halfHeight * 3.0;      // datum-to-datum spacing
+            double textHeight = halfHeight * 0.30;
+            double reactionArrowLength = Math.Max(length * 0.035, textHeight * 3.5);
+            double reactionZoneDepth = reactionArrowLength + textHeight * 2.6;
+            double firstDatumY = -Math.Max(length * 0.18, reactionZoneDepth + halfHeight * 1.3);
+
+            short accent = PickAccentColour(beamHandle);
+
+            // Deflection is solved positive-upward; the -1 factor reports it positive-downward
+            // so a sagging span reads as a positive number, like the other two bands.
+            Band[] bands =
+            {
+                new Band("Deformations", "mm", diagrams.DeflectionMm, DeflectionLayer, -1.0, CurveColour),
+                new Band("Shear Forces", "kN", diagrams.ShearKn, ShearLayer, 1.0, null),
+                new Band("Moments", "kNm", diagrams.MomentKnM, MomentLayer, 1.0, null)
+            };
+
+            string blockName = BlockNamePrefix + beamHandle;
+
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                EnsureLayer(database, transaction, AxisLayer, 8);
-                EnsureLayer(database, transaction, ShearLayer, 1);
-                EnsureLayer(database, transaction, MomentLayer, 5);
-                EnsureLayer(database, transaction, TextLayer, 2);
+                EnsureLayer(database, transaction, AxisLayer, AxisColour);
+                EnsureLayer(database, transaction, DeflectionLayer, CurveColour);
+                EnsureLayer(database, transaction, ShearLayer, AboveColour);
+                EnsureLayer(database, transaction, MomentLayer, BelowColour);
+                EnsureLayer(database, transaction, TextLayer, LabelColour);
+                EnsureLayer(database, transaction, ReactionsLayer, LabelColour);
 
-                var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
-                var modelSpace = (BlockTableRecord)transaction.GetObject(blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
-                double height = Math.Max(model.LengthMm * 0.025, 60.0);
-                double diagramHeight = Math.Max(model.LengthMm * 0.12, 300.0);
-                double shearBaseY = beamOrigin.Y - Math.Max(model.LengthMm * 0.25, 800.0);
-                double momentBaseY = beamOrigin.Y - Math.Max(model.LengthMm * 0.55, 1800.0);
+                // Replace, never stack: a second CBEAMCALC on this beam must not overlay the
+                // first run, but must also leave every other beam's result block untouched.
+                ReplacedPreviousResult = ReplaceBlockDefinition(database, transaction, blockName, out BlockTableRecord block);
 
-                DrawAxis(modelSpace, transaction, beamOrigin.X, model.LengthMm, shearBaseY, AxisLayer);
-                DrawAxis(modelSpace, transaction, beamOrigin.X, model.LengthMm, momentBaseY, AxisLayer);
-                DrawText(modelSpace, transaction, new Point3d(beamOrigin.X, shearBaseY + height * 0.5, 0.0), "Shear Force (kN)", height, TextLayer);
-                DrawText(modelSpace, transaction, new Point3d(beamOrigin.X, momentBaseY + height * 0.5, 0.0), "Bending Moment (kN.m)", height, TextLayer);
+                DrawReactions(block, transaction, result, reactionArrowLength, textHeight, accent);
 
-                DrawDiagram(modelSpace, transaction, diagrams.ShearKn, beamOrigin.X, shearBaseY, diagramHeight, ShearLayer);
-                DrawDiagram(modelSpace, transaction, diagrams.MomentKnM, beamOrigin.X, momentBaseY, diagramHeight, MomentLayer);
+                for (int index = 0; index < bands.Length; index++)
+                {
+                    DrawBand(block, transaction, bands[index], firstDatumY - index * pitch,
+                             length, halfHeight, textHeight, accent);
+                }
+
+                InsertBlockReference(database, transaction, blockName, beamOrigin);
                 transaction.Commit();
             }
         }
 
-        private static void EnsureLayer(Database database, Transaction transaction, string name, short colorIndex)
+        private sealed class Band
+        {
+            public Band(string title, string unit, IReadOnlyList<DiagramPoint> points, string layer,
+                        double factor, short? outlineColour)
+            {
+                Title = title;
+                Unit = unit;
+                Layer = layer;
+                OutlineColour = outlineColour;
+
+                var scaled = new List<DiagramPoint>();
+                if (points != null)
+                {
+                    foreach (DiagramPoint point in points)
+                        scaled.Add(new DiagramPoint(point.PositionMm, point.Value * factor));
+                }
+                Points = scaled;
+            }
+
+            public string Title { get; }
+            public string Unit { get; }
+            public string Layer { get; }
+            public short? OutlineColour { get; }
+            public IReadOnlyList<DiagramPoint> Points { get; }
+        }
+
+        /// <summary>
+        /// Draws an upward arrow at every support with a non-zero reaction, tip touching the
+        /// beam soffit (local y = 0), labelled with the reaction and, if the support is fixed
+        /// against rotation, the reaction moment beneath it.
+        /// </summary>
+        private static void DrawReactions(BlockTableRecord block, Transaction transaction, BeamAnalysisResult result,
+                                          double arrowLength, double textHeight, short accent)
+        {
+            double headLength = arrowLength * 0.28;
+            double headWidth = headLength * 0.65;
+
+            for (int node = 0; node < result.NodePositionsMm.Count; node++)
+            {
+                double reaction = result.VerticalReactionsKn[node];
+                if (Math.Abs(reaction) <= 1e-7) continue;
+
+                double x = result.NodePositionsMm[node];
+                double tailY = -arrowLength;
+                DrawUpArrow(block, transaction, x, tailY, 0.0, headLength, headWidth, ReactionsLayer, accent);
+                DrawText(block, transaction, new Point3d(x, tailY - textHeight * 0.5, 0.0),
+                         FormatValue(reaction) + " kN", textHeight,
+                         TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, accent);
+
+                double moment = result.ReactionMomentsKnMm[node];
+                if (Math.Abs(moment) > 1e-4)
+                {
+                    DrawText(block, transaction, new Point3d(x, tailY - textHeight * 1.9, 0.0),
+                             "M=" + FormatValue(moment / 1000.0) + " kNm", textHeight,
+                             TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, accent);
+                }
+            }
+        }
+
+        private static void DrawUpArrow(BlockTableRecord block, Transaction transaction, double x, double tailY,
+                                        double tipY, double headLength, double headWidth, string layer, short colour)
+        {
+            DrawLine(block, transaction, new Point3d(x, tailY, 0.0), new Point3d(x, tipY, 0.0), layer, colour);
+            double baseY = tipY - Math.Sign(tipY - tailY) * headLength;
+            var head = new List<Point2d>
+            {
+                new Point2d(x, tipY),
+                new Point2d(x - headWidth * 0.5, baseY),
+                new Point2d(x + headWidth * 0.5, baseY)
+            };
+            FillPolygon(block, transaction, head, layer, colour);
+        }
+
+        private static void DrawBand(BlockTableRecord block, Transaction transaction, Band band, double datumY,
+                                     double length, double halfHeight, double textHeight, short accent)
+        {
+            DrawLine(block, transaction, new Point3d(0.0, datumY, 0.0),
+                     new Point3d(length, datumY, 0.0), AxisLayer, null);
+
+            DrawText(block, transaction, new Point3d(length * 0.02, datumY + halfHeight, 0.0),
+                     band.Title, textHeight, TextHorizontalMode.TextLeft, TextVerticalMode.TextBase, TextLayer, accent);
+
+            IReadOnlyList<DiagramPoint> points = band.Points;
+            if (points.Count < 2) return;
+
+            double minimum = points[0].Value;
+            double maximum = points[0].Value;
+            foreach (DiagramPoint point in points)
+            {
+                if (point.Value < minimum) minimum = point.Value;
+                if (point.Value > maximum) maximum = point.Value;
+            }
+
+            double peak = Math.Max(Math.Abs(minimum), Math.Abs(maximum));
+            if (peak < Epsilon) return;   // a flat band gets its datum and title only
+            double scale = halfHeight / peak;
+
+            foreach (List<DiagramPoint> run in SplitAtZeroCrossings(points))
+            {
+                var curve = new List<Point2d>(run.Count);
+                double runPeak = 0.0;
+                double runExtreme = 0.0;
+                foreach (DiagramPoint point in run)
+                {
+                    curve.Add(new Point2d(point.PositionMm, Project(point.Value, datumY, scale)));
+                    if (Math.Abs(point.Value) > runPeak)
+                    {
+                        runPeak = Math.Abs(point.Value);
+                        runExtreme = point.Value;
+                    }
+                }
+                if (runPeak < peak * 1e-9) continue;   // run lies on the datum; nothing to fill
+
+                short colour = runExtreme < 0.0 ? AboveColour : BelowColour;
+                FillToDatum(block, transaction, curve, datumY, band.Layer, colour);
+                DrawCurve(block, transaction, curve, band.Layer, band.OutlineColour ?? colour);
+            }
+
+            double tickLength = length * 0.014;
+            if (Math.Abs(minimum) > Epsilon)
+                DrawValueLabel(block, transaction, Project(minimum, datumY, scale), tickLength, textHeight, minimum, band.Unit, accent);
+            if (Math.Abs(maximum) > Epsilon)
+                DrawValueLabel(block, transaction, Project(maximum, datumY, scale), tickLength, textHeight, maximum, band.Unit, accent);
+        }
+
+        /// <summary>Positive ordinates plot below the datum, matching the Beam 4 diagram convention.</summary>
+        private static double Project(double value, double datumY, double scale) => datumY - value * scale;
+
+        /// <summary>
+        /// Breaks the ordinate list into runs of one sign, inserting an interpolated
+        /// zero point wherever the diagram crosses its datum, so each run can be filled
+        /// with a single colour.
+        /// </summary>
+        private static List<List<DiagramPoint>> SplitAtZeroCrossings(IReadOnlyList<DiagramPoint> points)
+        {
+            var runs = new List<List<DiagramPoint>>();
+            var current = new List<DiagramPoint> { points[0] };
+
+            for (int index = 1; index < points.Count; index++)
+            {
+                DiagramPoint previous = points[index - 1];
+                DiagramPoint next = points[index];
+                if (previous.Value * next.Value < 0.0)
+                {
+                    double ratio = previous.Value / (previous.Value - next.Value);
+                    var crossing = new DiagramPoint(
+                        previous.PositionMm + ratio * (next.PositionMm - previous.PositionMm), 0.0);
+                    current.Add(crossing);
+                    runs.Add(current);
+                    current = new List<DiagramPoint> { crossing };
+                }
+                current.Add(next);
+            }
+
+            runs.Add(current);
+            return runs;
+        }
+
+        private static void FillToDatum(BlockTableRecord block, Transaction transaction,
+                                        IReadOnlyList<Point2d> curve, double datumY, string layer, short colour)
+        {
+            var loop = new List<Point2d>(curve);
+            AppendIfDistinct(loop, new Point2d(curve[curve.Count - 1].X, datumY));
+            AppendIfDistinct(loop, new Point2d(curve[0].X, datumY));
+            AppendIfDistinct(loop, loop[0]);
+            if (loop.Count < 4) return;   // degenerate sliver, nothing to shade
+            FillPolygon(block, transaction, loop, layer, colour);
+        }
+
+        private static void FillPolygon(BlockTableRecord block, Transaction transaction,
+                                        IReadOnlyList<Point2d> loop, string layer, short colour)
+        {
+            if (loop.Count < 3) return;
+
+            var vertices = new Point2dCollection();
+            var bulges = new DoubleCollection();
+            foreach (Point2d vertex in loop)
+            {
+                vertices.Add(vertex);
+                bulges.Add(0.0);
+            }
+
+            var hatch = new Hatch();
+            hatch.SetDatabaseDefaults();
+            hatch.Layer = layer;
+            hatch.Color = Color.FromColorIndex(ColorMethod.ByAci, colour);
+            // The hatch must live in the database before its loop can be evaluated.
+            block.AppendEntity(hatch);
+            transaction.AddNewlyCreatedDBObject(hatch, true);
+            hatch.SetHatchPattern(HatchPatternType.PreDefined, "SOLID");
+            hatch.Associative = false;
+            hatch.AppendLoop(HatchLoopTypes.Default, vertices, bulges);
+            hatch.EvaluateHatch(true);
+        }
+
+        private static void DrawCurve(BlockTableRecord block, Transaction transaction,
+                                      IReadOnlyList<Point2d> curve, string layer, short colour)
+        {
+            // Drawn over the shading so the diagram still reads when FILLMODE is off.
+            var polyline = new Polyline();
+            polyline.SetDatabaseDefaults();
+            polyline.Layer = layer;
+            polyline.Color = Color.FromColorIndex(ColorMethod.ByAci, colour);
+            for (int index = 0; index < curve.Count; index++)
+                polyline.AddVertexAt(index, curve[index], 0.0, 0.0, 0.0);
+            block.AppendEntity(polyline);
+            transaction.AddNewlyCreatedDBObject(polyline, true);
+        }
+
+        private static void DrawValueLabel(BlockTableRecord block, Transaction transaction, double y,
+                                           double tickLength, double textHeight, double value, string unit, short accent)
+        {
+            DrawLine(block, transaction, new Point3d(-tickLength, y, 0.0), new Point3d(0.0, y, 0.0), TextLayer, null);
+            DrawText(block, transaction, new Point3d(-tickLength * 1.5, y, 0.0), FormatValue(value) + " " + unit,
+                     textHeight, TextHorizontalMode.TextRight, TextVerticalMode.TextVerticalMid, TextLayer, accent);
+        }
+
+        private static void DrawLine(BlockTableRecord block, Transaction transaction,
+                                     Point3d start, Point3d end, string layer, short? colour)
+        {
+            var line = new Line(start, end);
+            line.SetDatabaseDefaults();
+            line.Layer = layer;
+            if (colour.HasValue) line.Color = Color.FromColorIndex(ColorMethod.ByAci, colour.Value);
+            block.AppendEntity(line);
+            transaction.AddNewlyCreatedDBObject(line, true);
+        }
+
+        private static void DrawText(BlockTableRecord block, Transaction transaction, Point3d position, string text,
+                                     double height, TextHorizontalMode horizontal, TextVerticalMode vertical,
+                                     string layer, short? colour)
+        {
+            var label = new DBText();
+            label.SetDatabaseDefaults();
+            label.Layer = layer;
+            label.Height = height;
+            label.TextString = text;
+            label.Position = position;
+            if (colour.HasValue) label.Color = Color.FromColorIndex(ColorMethod.ByAci, colour.Value);
+            if (horizontal != TextHorizontalMode.TextLeft || vertical != TextVerticalMode.TextBase)
+            {
+                label.HorizontalMode = horizontal;
+                label.VerticalMode = vertical;
+                // AlignmentPoint governs placement once a justification is set.
+                label.AlignmentPoint = position;
+            }
+            block.AppendEntity(label);
+            transaction.AddNewlyCreatedDBObject(label, true);
+        }
+
+        private static void AppendIfDistinct(List<Point2d> loop, Point2d candidate)
+        {
+            Point2d last = loop[loop.Count - 1];
+            if (Math.Abs(last.X - candidate.X) <= Epsilon && Math.Abs(last.Y - candidate.Y) <= Epsilon) return;
+            loop.Add(candidate);
+        }
+
+        private static string FormatValue(double value)
+        {
+            double magnitude = Math.Abs(value);
+            string format = magnitude >= 100.0 ? "0.#"
+                : magnitude >= 10.0 ? "0.##"
+                : magnitude >= 1.0 ? "0.###"
+                : "0.####";
+            return value.ToString(format, CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Picks one of a fixed set of distinct hues for this beam, seeded from its handle so
+        /// the same beam gets the same colour on every recalculation, while different beams in
+        /// the same drawing get different colours.
+        /// </summary>
+        private static short PickAccentColour(Handle beamHandle)
+        {
+            int hash = beamHandle.GetHashCode();
+            int index = (hash % AccentPalette.Length + AccentPalette.Length) % AccentPalette.Length;
+            return AccentPalette[index];
+        }
+
+        private static void EnsureLayer(Database database, Transaction transaction, string name, short colourIndex)
         {
             var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
-            if (layers.Has(name)) return;
+            Color colour = Color.FromColorIndex(ColorMethod.ByAci, colourIndex);
+
+            if (layers.Has(name))
+            {
+                // Re-assert the appearance: a layer left over from an earlier version of the
+                // plug-in would otherwise keep its old colour, or stay frozen and invisible.
+                var existing = (LayerTableRecord)transaction.GetObject(layers[name], OpenMode.ForWrite);
+                existing.Color = colour;
+                if (existing.IsFrozen) existing.IsFrozen = false;
+                if (existing.IsOff) existing.IsOff = false;
+                if (existing.IsLocked) existing.IsLocked = false;
+                return;
+            }
+
             layers.UpgradeOpen();
-            var layer = new LayerTableRecord { Name = name, Color = Color.FromColorIndex(ColorMethod.ByAci, colorIndex) };
+            var layer = new LayerTableRecord { Name = name, Color = colour };
             layers.Add(layer);
             transaction.AddNewlyCreatedDBObject(layer, true);
         }
 
-        private static void DrawAxis(BlockTableRecord modelSpace, Transaction transaction, double originX, double length, double y, string layer)
+        /// <summary>
+        /// Erases the previous result block for this beam, if any, together with its insertion,
+        /// then creates a fresh empty block definition with the same name ready to populate.
+        /// Other beams' result blocks are untouched because they live under different names.
+        /// </summary>
+        private static bool ReplaceBlockDefinition(Database database, Transaction transaction, string blockName,
+                                                    out BlockTableRecord block)
         {
-            var axis = new Line(new Point3d(originX, y, 0.0), new Point3d(originX + length, y, 0.0));
-            axis.SetDatabaseDefaults();
-            axis.Layer = layer;
-            modelSpace.AppendEntity(axis);
-            transaction.AddNewlyCreatedDBObject(axis, true);
-        }
+            var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+            bool replaced = false;
 
-        private static void DrawDiagram(
-            BlockTableRecord modelSpace,
-            Transaction transaction,
-            IReadOnlyList<DiagramPoint> points,
-            double originX,
-            double baselineY,
-            double targetHeight,
-            string layer)
-        {
-            double maximum = 0.0;
-            foreach (DiagramPoint point in points) maximum = Math.Max(maximum, Math.Abs(point.Value));
-            if (maximum < 1e-9) maximum = 1.0;
-            double scale = targetHeight / maximum;
-
-            var polyline = new Polyline();
-            polyline.SetDatabaseDefaults();
-            polyline.Layer = layer;
-            for (int index = 0; index < points.Count; index++)
+            if (blockTable.Has(blockName))
             {
-                DiagramPoint point = points[index];
-                // Positive values are intentionally drawn below the datum, matching the Beam 4 diagram convention.
-                polyline.AddVertexAt(index, new Point2d(originX + point.PositionMm, baselineY - point.Value * scale), 0.0, 0.0, 0.0);
+                var oldBlock = (BlockTableRecord)transaction.GetObject(blockTable[blockName], OpenMode.ForWrite);
+                foreach (ObjectId referenceId in oldBlock.GetBlockReferenceIds(true, false))
+                {
+                    var oldReference = (Entity)transaction.GetObject(referenceId, OpenMode.ForWrite);
+                    oldReference.Erase();
+                }
+                oldBlock.Erase();
+                replaced = true;
             }
-            modelSpace.AppendEntity(polyline);
-            transaction.AddNewlyCreatedDBObject(polyline, true);
+
+            blockTable.UpgradeOpen();
+            block = new BlockTableRecord { Name = blockName };
+            blockTable.Add(block);
+            transaction.AddNewlyCreatedDBObject(block, true);
+            return replaced;
         }
 
-        private static void DrawText(BlockTableRecord modelSpace, Transaction transaction, Point3d position, string text, double height, string layer)
+        private static void InsertBlockReference(Database database, Transaction transaction, string blockName, Point3d position)
         {
-            var label = new DBText { Position = position, Height = height, TextString = text };
-            label.SetDatabaseDefaults();
-            label.Layer = layer;
-            modelSpace.AppendEntity(label);
-            transaction.AddNewlyCreatedDBObject(label, true);
+            var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+            var modelSpace = (BlockTableRecord)transaction.GetObject(blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+            var reference = new BlockReference(position, blockTable[blockName]);
+            modelSpace.AppendEntity(reference);
+            transaction.AddNewlyCreatedDBObject(reference, true);
         }
     }
 }

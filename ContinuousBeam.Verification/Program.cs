@@ -15,6 +15,7 @@ namespace ContinuousBeam.Verification
                 SimplySupportedCentrePointLoad();
                 SimplySupportedUniformLoad();
                 SimplySupportedUniformLoadDiagram();
+                SimplySupportedUniformLoadDeflection();
                 FixedCantileverPointLoad();
                 Console.WriteLine("All continuous-beam verification cases passed.");
                 return 0;
@@ -33,8 +34,8 @@ namespace ContinuousBeam.Verification
             beam.Supports.Add(new Support(6000.0, true, false));
             beam.PointLoads.Add(new PointLoad(3000.0, 10.0));
             BeamAnalysisResult result = new BeamSolver().Solve(beam);
-            AssertNear(5.0, result.VerticalReactionsKn[0], "centre point load: left reaction");
-            AssertNear(5.0, result.VerticalReactionsKn[2], "centre point load: right reaction");
+            AssertNear(5.0, ReactionAt(result, 0.0), "centre point load: left reaction");
+            AssertNear(5.0, ReactionAt(result, 6000.0), "centre point load: right reaction");
         }
 
         private static void SimplySupportedUniformLoad()
@@ -44,8 +45,8 @@ namespace ContinuousBeam.Verification
             beam.Supports.Add(new Support(6000.0, true, false));
             beam.DistributedLoads.Add(new LinearDistributedLoad(0.0, 6000.0, 0.01, 0.01));
             BeamAnalysisResult result = new BeamSolver().Solve(beam);
-            AssertNear(30.0, result.VerticalReactionsKn[0], "uniform load: left reaction");
-            AssertNear(30.0, result.VerticalReactionsKn[1], "uniform load: right reaction");
+            AssertNear(30.0, ReactionAt(result, 0.0), "uniform load: left reaction");
+            AssertNear(30.0, ReactionAt(result, 6000.0), "uniform load: right reaction");
         }
 
         private static void FixedCantileverPointLoad()
@@ -54,8 +55,39 @@ namespace ContinuousBeam.Verification
             beam.Supports.Add(new Support(0.0, true, true));
             beam.PointLoads.Add(new PointLoad(6000.0, 10.0));
             BeamAnalysisResult result = new BeamSolver().Solve(beam);
-            AssertNear(10.0, result.VerticalReactionsKn[0], "cantilever: vertical reaction");
-            AssertNear(60.0, result.ReactionMomentsKnMm[0] / 1000.0, "cantilever: fixed-end moment");
+            AssertNear(10.0, ReactionAt(result, 0.0), "cantilever: vertical reaction");
+            AssertNear(60.0, MomentAt(result, 0.0) / 1000.0, "cantilever: fixed-end moment");
+        }
+
+        private static void SimplySupportedUniformLoadDeflection()
+        {
+            var beam = NewBeam(6000.0);
+            beam.Supports.Add(new Support(0.0, true, false));
+            beam.Supports.Add(new Support(6000.0, true, false));
+            beam.DistributedLoads.Add(new LinearDistributedLoad(0.0, 6000.0, 0.01, 0.01));
+            BeamAnalysisResult result = new BeamSolver().Solve(beam);
+            BeamDiagrams diagrams = new DiagramCalculator().Calculate(beam, result);
+
+            double sag = 0.0;
+            foreach (DiagramPoint point in diagrams.DeflectionMm) sag = Math.Min(sag, point.Value);
+
+            // 5wL^4 / 384EI. The drawn curve, not just the nodal values, must reach this.
+            double exact = -5.0 * 0.01 * Math.Pow(6000.0, 4.0) / (384.0 * Ei);
+            AssertNear(exact, sag, "uniform load: mid-span deflection", 1e-4);
+        }
+
+        /// <summary>Reactions are looked up by position: the solver meshes each span, so node indices shift.</summary>
+        private static double ReactionAt(BeamAnalysisResult result, double positionMm)
+            => result.VerticalReactionsKn[NodeIndex(result, positionMm)];
+
+        private static double MomentAt(BeamAnalysisResult result, double positionMm)
+            => result.ReactionMomentsKnMm[NodeIndex(result, positionMm)];
+
+        private static int NodeIndex(BeamAnalysisResult result, double positionMm)
+        {
+            for (int index = 0; index < result.NodePositionsMm.Count; index++)
+                if (Math.Abs(result.NodePositionsMm[index] - positionMm) < 1e-6) return index;
+            throw new InvalidOperationException($"No analysis node at {positionMm} mm.");
         }
 
         private static void SimplySupportedUniformLoadDiagram()
@@ -73,9 +105,9 @@ namespace ContinuousBeam.Verification
 
         private static BeamModel NewBeam(double lengthMm) => new BeamModel { LengthMm = lengthMm, EiKnMm2 = Ei };
 
-        private static void AssertNear(double expected, double actual, string description)
+        private static void AssertNear(double expected, double actual, string description, double tolerance = 1e-6)
         {
-            if (Math.Abs(expected - actual) > 1e-6)
+            if (Math.Abs(expected - actual) > tolerance)
                 throw new InvalidOperationException($"{description}: expected {expected}, got {actual}.");
         }
     }

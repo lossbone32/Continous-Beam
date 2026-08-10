@@ -53,7 +53,8 @@ namespace ContinuousBeam.BricsCAD
 
                 BeamAnalysisResult result = new BeamSolver().Solve(model);
                 BeamDiagrams diagrams = new DiagramCalculator().Calculate(model, result);
-                new CadDiagramRenderer().Draw(document.Database, reader.BeamOrigin, model, diagrams);
+                var renderer = new CadDiagramRenderer();
+                renderer.Draw(document.Database, reader.BeamOrigin, reader.BeamHandle, model, result, diagrams);
                 editor.WriteMessage("\n--- Continuous Beam Results (linear elastic) ---");
                 editor.WriteMessage($"\nRead: {model.Supports.Count} supports, {model.PointLoads.Count} point loads, {model.DistributedLoads.Count} distributed loads.");
                 editor.WriteMessage($"\nTotal applied vertical load = {TotalAppliedLoad(model):0.###} kN (down).");
@@ -65,12 +66,24 @@ namespace ContinuousBeam.BricsCAD
                         editor.WriteMessage($"\nM @ {result.NodePositionsMm[node]:0.###} mm = {result.ReactionMomentsKnMm[node] / 1000.0:0.###} kN.m");
                 }
                 editor.WriteMessage($"\nSum of vertical reactions = {result.TotalVerticalReactionKn:0.###} kN.");
-                editor.WriteMessage("\nShear and moment diagrams were drawn on CB-SHEAR and CB-MOMENT layers.");
+                editor.WriteMessage($"\nMaximum deflection = {MaximumDownwardDeflection(diagrams):0.###} mm (down).");
+                if (renderer.ReplacedPreviousResult)
+                    editor.WriteMessage("\nReplaced the previous result block for this beam; other beams in the drawing were left untouched.");
+                editor.WriteMessage("\nReactions, deflection, shear and moment were drawn as a single block at the beam origin.");
             }
             catch (System.Exception exception)
             {
                 editor.WriteMessage("\nCBEAMCALC error: " + exception.Message);
             }
+        }
+
+        // Displacement is solved positive-upward, so the largest sag is the most negative ordinate.
+        private static double MaximumDownwardDeflection(BeamDiagrams diagrams)
+        {
+            double minimum = 0.0;
+            foreach (DiagramPoint point in diagrams.DeflectionMm)
+                if (point.Value < minimum) minimum = point.Value;
+            return -minimum;
         }
 
         private static double TotalAppliedLoad(BeamModel model)

@@ -35,8 +35,11 @@ namespace ContinuousBeam.Core.Analysis
     public sealed class DiagramCalculator
     {
         private const double Tolerance = 1e-6;
+        private const double ValueTolerance = 1e-12;
 
-        public BeamDiagrams Calculate(BeamModel model, BeamAnalysisResult result, int samplesPerInterval = 24)
+        // The solver now meshes each span, so its nodes already give a fine sample spacing;
+        // a few interior samples per element are enough to round off the curves.
+        public BeamDiagrams Calculate(BeamModel model, BeamAnalysisResult result, int samplesPerInterval = 6)
         {
             if (model == null) throw new ArgumentNullException(nameof(model));
             if (result == null) throw new ArgumentNullException(nameof(result));
@@ -164,8 +167,18 @@ namespace ContinuousBeam.Core.Analysis
                    slope * (distanceToStart * length * length / 2.0 - length * length * length / 3.0);
         }
 
-        private static void AddIfDifferent(ICollection<DiagramPoint> points, double x, double value)
+        /// <summary>
+        /// Appends an ordinate unless it repeats the previous one. Event positions are visited by
+        /// both the before/after shear pair and the interval sampler, and duplicate vertices
+        /// produce zero-length segments that break the filled diagram boundaries.
+        /// </summary>
+        private static void AddIfDifferent(List<DiagramPoint> points, double x, double value)
         {
+            if (points.Count > 0)
+            {
+                DiagramPoint last = points[points.Count - 1];
+                if (Math.Abs(last.PositionMm - x) <= Tolerance && Math.Abs(last.Value - value) <= ValueTolerance) return;
+            }
             points.Add(new DiagramPoint(x, value));
         }
     }

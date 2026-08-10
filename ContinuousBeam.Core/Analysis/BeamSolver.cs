@@ -14,6 +14,13 @@ namespace ContinuousBeam.Core.Analysis
         private const double PositionToleranceMm = 1e-6;
         private const double PivotTolerance = 1e-12;
 
+        // Nodal displacements are exact for any mesh, but the cubic interpolation used to
+        // draw the deflected shape between nodes omits the span-load particular solution.
+        // Subdividing each interval keeps that interpolation error negligible: one element
+        // per span under-predicts mid-span sag by about 20%.
+        private const int ElementsPerInterval = 8;
+        private const int MaximumElements = 240;
+
         public BeamAnalysisResult Solve(BeamModel beam)
         {
             if (beam == null) throw new ArgumentNullException(nameof(beam));
@@ -80,7 +87,7 @@ namespace ContinuousBeam.Core.Analysis
                     throw new InvalidOperationException("A support or load lies outside the beam length.");
             }
 
-            return positions
+            List<double> events = positions
                 .OrderBy(position => position)
                 .Aggregate(new List<double>(), (unique, position) =>
                 {
@@ -91,6 +98,31 @@ namespace ContinuousBeam.Core.Analysis
                         unique.Add(snapped);
                     return unique;
                 });
+
+            return Subdivide(events);
+        }
+
+        /// <summary>
+        /// Inserts evenly spaced interior nodes between consecutive events. Event positions are
+        /// preserved exactly, so supports and point loads still map onto a node.
+        /// </summary>
+        private static List<double> Subdivide(List<double> events)
+        {
+            int intervals = events.Count - 1;
+            if (intervals < 1) return events;
+
+            int perInterval = Math.Max(1, Math.Min(ElementsPerInterval, MaximumElements / intervals));
+            if (perInterval == 1) return events;
+
+            var nodes = new List<double>(intervals * perInterval + 1) { events[0] };
+            for (int interval = 0; interval < intervals; interval++)
+            {
+                double start = events[interval];
+                double step = (events[interval + 1] - start) / perInterval;
+                for (int division = 1; division < perInterval; division++) nodes.Add(start + step * division);
+                nodes.Add(events[interval + 1]);
+            }
+            return nodes;
         }
 
         private static int FindNode(IReadOnlyList<double> nodes, double positionMm)
