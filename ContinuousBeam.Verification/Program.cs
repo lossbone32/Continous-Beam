@@ -57,7 +57,13 @@ namespace ContinuousBeam.Verification
             beam.PointLoads.Add(new PointLoad(6000.0, 10.0));
             BeamAnalysisResult result = new BeamSolver().Solve(beam);
             AssertNear(10.0, ReactionAt(result, 0.0), "cantilever: vertical reaction");
-            AssertNear(60.0, MomentAt(result, 0.0) / 1000.0, "cantilever: fixed-end moment");
+            AssertNear(60.0, ReactionMomentAt(result, 0.0) / 1000.0, "cantilever: fixed-end moment");
+
+            // Guards against DiagramCalculator silently dropping the fixed support's reaction
+            // couple: the drawn moment diagram must actually hog (negative, sagging-positive
+            // convention), not read like a simply-supported span. M(x) = -P*(L-x).
+            BeamDiagrams diagrams = new DiagramCalculator().Calculate(beam, result);
+            AssertNear(-30.0, MomentDiagramAt(diagrams, 3000.0), "cantilever: mid-span moment diagram");
         }
 
         // Guards the fixed-support classification bug: a fixed support misread as a pin (no
@@ -74,7 +80,9 @@ namespace ContinuousBeam.Verification
             BeamDiagrams diagrams = new DiagramCalculator().Calculate(beam, result);
 
             AssertNear(18.0, ReactionAt(result, 0.0), "UDL cantilever: vertical reaction");
-            AssertNear(16.2, MomentAt(result, 0.0) / 1000.0, "UDL cantilever: fixed-end moment");
+            AssertNear(16.2, ReactionMomentAt(result, 0.0) / 1000.0, "UDL cantilever: fixed-end moment");
+            // M(x) = -w(L-x)^2 / 2
+            AssertNear(-4.05, MomentDiagramAt(diagrams, 900.0), "UDL cantilever: mid-span moment diagram");
 
             double tipDeflection = 0.0;
             foreach (DiagramPoint point in diagrams.DeflectionMm) tipDeflection = Math.Min(tipDeflection, point.Value);
@@ -104,7 +112,7 @@ namespace ContinuousBeam.Verification
         private static double ReactionAt(BeamAnalysisResult result, double positionMm)
             => result.VerticalReactionsKn[NodeIndex(result, positionMm)];
 
-        private static double MomentAt(BeamAnalysisResult result, double positionMm)
+        private static double ReactionMomentAt(BeamAnalysisResult result, double positionMm)
             => result.ReactionMomentsKnMm[NodeIndex(result, positionMm)];
 
         private static int NodeIndex(BeamAnalysisResult result, double positionMm)
@@ -112,6 +120,13 @@ namespace ContinuousBeam.Verification
             for (int index = 0; index < result.NodePositionsMm.Count; index++)
                 if (Math.Abs(result.NodePositionsMm[index] - positionMm) < 1e-6) return index;
             throw new InvalidOperationException($"No analysis node at {positionMm} mm.");
+        }
+
+        private static double MomentDiagramAt(BeamDiagrams diagrams, double positionMm)
+        {
+            foreach (DiagramPoint point in diagrams.MomentKnM)
+                if (Math.Abs(point.PositionMm - positionMm) < 1e-3) return point.Value;
+            throw new InvalidOperationException($"No moment diagram sample at {positionMm} mm.");
         }
 
         private static void SimplySupportedUniformLoadDiagram()

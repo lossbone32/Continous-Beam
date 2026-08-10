@@ -162,9 +162,11 @@ namespace ContinuousBeam.BricsCAD
         }
 
         /// <summary>
-        /// Draws one support's upward reaction arrow, tip touching the beam soffit (local
-        /// y = 0), labelled with the reaction and, if the support is fixed against rotation,
-        /// the reaction moment beneath it.
+        /// Draws one support's upward reaction arrow, tip at the block's own origin (local
+        /// x = 0, y = 0 — the base point this block is inserted at), labelled with the reaction
+        /// and, if the support is fixed against rotation, a curved glyph showing the reaction
+        /// moment's direction (counter-clockwise or clockwise, matching the reference Beam 4
+        /// layout) plus its value.
         /// </summary>
         private static void DrawOneReaction(BlockTableRecord block, Transaction transaction, BeamAnalysisResult result,
                                             int node, double arrowLength, double textHeight, short accent)
@@ -173,19 +175,21 @@ namespace ContinuousBeam.BricsCAD
             double headWidth = headLength * 0.65;
 
             double reaction = result.VerticalReactionsKn[node];
-            double x = result.NodePositionsMm[node];
             double tailY = -arrowLength;
-            DrawUpArrow(block, transaction, x, tailY, 0.0, headLength, headWidth, ReactionsLayer, accent);
-            DrawText(block, transaction, new Point3d(x, tailY - textHeight * 0.5, 0.0),
-                     FormatValue(reaction) + " kN", textHeight,
-                     TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
+            DrawUpArrow(block, transaction, 0.0, tailY, 0.0, headLength, headWidth, ReactionsLayer, accent);
+            DrawAttribute(block, transaction, "VALUE", new Point3d(0.0, tailY - textHeight * 0.5, 0.0),
+                         FormatValue(reaction) + " kN", textHeight,
+                         TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
 
             double moment = result.ReactionMomentsKnMm[node];
             if (Math.Abs(moment) > 1e-4)
             {
-                DrawText(block, transaction, new Point3d(x, tailY - textHeight * 1.9, 0.0),
-                         "M=" + FormatValue(moment / 1000.0) + " kNm", textHeight,
-                         TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
+                // Counter-clockwise reaction moments are positive (BeamAnalysisResult convention).
+                DrawRotationGlyph(block, transaction, new Point3d(0.0, tailY - textHeight * 2.0, 0.0),
+                                  textHeight * 0.55, counterClockwise: moment > 0.0, ReactionsLayer, accent);
+                DrawAttribute(block, transaction, "MOMENT", new Point3d(0.0, tailY - textHeight * 3.3, 0.0),
+                             "M=" + FormatValue(moment / 1000.0) + " kNm", textHeight,
+                             TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
             }
         }
 
@@ -203,14 +207,58 @@ namespace ContinuousBeam.BricsCAD
             FillPolygon(block, transaction, head, layer, colour);
         }
 
-        private static void DrawBand(BlockTableRecord block, Transaction transaction, Band band, double datumY,
+        /// <summary>
+        /// A partial-circle arrow indicating the sense of a reaction moment: the arc is always
+        /// the same 270° sweep, and only the arrowhead's end and pointing direction flip between
+        /// the counter-clockwise and clockwise cases.
+        /// </summary>
+        private static void DrawRotationGlyph(BlockTableRecord block, Transaction transaction, Point3d center,
+                                              double radius, bool counterClockwise, string layer, short colour)
+        {
+            const double startDeg = 45.0, endDeg = 315.0;
+            double startRad = startDeg * Math.PI / 180.0;
+            double endRad = endDeg * Math.PI / 180.0;
+
+            var arc = new Arc(center, radius, startRad, endRad);
+            arc.SetDatabaseDefaults();
+            arc.Layer = layer;
+            arc.Color = Color.FromColorIndex(ColorMethod.ByAci, colour);
+            block.AppendEntity(arc);
+            transaction.AddNewlyCreatedDBObject(arc, true);
+
+            double headAngle = counterClockwise ? endRad : startRad;
+            double tangentSign = counterClockwise ? 1.0 : -1.0;
+            double cosA = Math.Cos(headAngle);
+            double sinA = Math.Sin(headAngle);
+            var tip = new Point3d(center.X + radius * cosA, center.Y + radius * sinA, 0.0);
+            var tangent = new Vector3d(-sinA * tangentSign, cosA * tangentSign, 0.0);
+            var normal = new Vector3d(-tangent.Y, tangent.X, 0.0);
+
+            double headLength = radius * 0.65;
+            double headWidth = headLength * 0.75;
+            Point3d baseCentre = tip - tangent * headLength;
+            var head = new List<Point2d>
+            {
+                new Point2d(tip.X, tip.Y),
+                new Point2d(baseCentre.X + normal.X * headWidth * 0.5, baseCentre.Y + normal.Y * headWidth * 0.5),
+                new Point2d(baseCentre.X - normal.X * headWidth * 0.5, baseCentre.Y - normal.Y * headWidth * 0.5)
+            };
+            FillPolygon(block, transaction, head, layer, colour);
+        }
+
+        /// <summary>
+        /// Draws one band relative to its own datum line at local y = 0 — the base point this
+        /// block is inserted at — so rescaling the block reference grows the diagram from its
+        /// own axis instead of sliding it away from the beam.
+        /// </summary>
+        private static void DrawBand(BlockTableRecord block, Transaction transaction, Band band,
                                      double length, double halfHeight, double textHeight)
         {
-            DrawLine(block, transaction, new Point3d(0.0, datumY, 0.0),
-                     new Point3d(length, datumY, 0.0), AxisLayer, null);
+            DrawLine(block, transaction, new Point3d(0.0, 0.0, 0.0),
+                     new Point3d(length, 0.0, 0.0), AxisLayer, null);
 
-            DrawText(block, transaction, new Point3d(length * 0.02, datumY + halfHeight, 0.0),
-                     band.Title, textHeight, TextHorizontalMode.TextLeft, TextVerticalMode.TextBase, TextLayer, TextColour);
+            DrawAttribute(block, transaction, "TITLE", new Point3d(length * 0.02, halfHeight, 0.0),
+                         band.Title, textHeight, TextHorizontalMode.TextLeft, TextVerticalMode.TextBase, TextLayer, TextColour);
 
             IReadOnlyList<DiagramPoint> points = band.Points;
             if (points.Count < 2) return;
@@ -234,7 +282,7 @@ namespace ContinuousBeam.BricsCAD
                 double runExtreme = 0.0;
                 foreach (DiagramPoint point in run)
                 {
-                    curve.Add(new Point2d(point.PositionMm, Project(point.Value, datumY, scale)));
+                    curve.Add(new Point2d(point.PositionMm, Project(point.Value, scale)));
                     if (Math.Abs(point.Value) > runPeak)
                     {
                         runPeak = Math.Abs(point.Value);
@@ -244,27 +292,27 @@ namespace ContinuousBeam.BricsCAD
                 if (runPeak < peak * 1e-9) continue;   // run lies on the datum; nothing to fill
 
                 short colour = runExtreme < 0.0 ? AboveColour : BelowColour;
-                FillToDatum(block, transaction, curve, datumY, band.Layer, colour, band.OutlineColour ?? colour);
+                FillToDatum(block, transaction, curve, 0.0, band.Layer, colour, band.OutlineColour ?? colour);
             }
 
             double tickLength = length * 0.014;
             bool hasMinimumLabel = Math.Abs(minimum) > Epsilon;
             bool hasMaximumLabel = Math.Abs(maximum) > Epsilon;
             if (hasMinimumLabel)
-                DrawValueLabel(block, transaction, Project(minimum, datumY, scale), tickLength, textHeight, minimum, band.Unit);
+                DrawValueLabel(block, transaction, "MIN", Project(minimum, scale), tickLength, textHeight, minimum, band.Unit);
             if (hasMaximumLabel)
-                DrawValueLabel(block, transaction, Project(maximum, datumY, scale), tickLength, textHeight, maximum, band.Unit);
+                DrawValueLabel(block, transaction, "MAX", Project(maximum, scale), tickLength, textHeight, maximum, band.Unit);
             if (hasMinimumLabel && hasMaximumLabel)
             {
                 // Joins the two extreme ticks into one dimension-style bracket, so the band's
                 // full range reads at a glance instead of two disconnected numbers.
-                DrawLine(block, transaction, new Point3d(-tickLength, Project(minimum, datumY, scale), 0.0),
-                         new Point3d(-tickLength, Project(maximum, datumY, scale), 0.0), TextLayer, TextColour);
+                DrawLine(block, transaction, new Point3d(-tickLength, Project(minimum, scale), 0.0),
+                         new Point3d(-tickLength, Project(maximum, scale), 0.0), TextLayer, TextColour);
             }
         }
 
-        /// <summary>Positive ordinates plot below the datum, matching the Beam 4 diagram convention.</summary>
-        private static double Project(double value, double datumY, double scale) => datumY - value * scale;
+        /// <summary>Positive ordinates plot below the datum (local y = 0), matching the Beam 4 convention.</summary>
+        private static double Project(double value, double scale) => -value * scale;
 
         /// <summary>
         /// Breaks the ordinate list into runs of one sign, inserting an interpolated
@@ -352,12 +400,12 @@ namespace ContinuousBeam.BricsCAD
             transaction.AddNewlyCreatedDBObject(polyline, true);
         }
 
-        private static void DrawValueLabel(BlockTableRecord block, Transaction transaction, double y,
+        private static void DrawValueLabel(BlockTableRecord block, Transaction transaction, string tag, double y,
                                            double tickLength, double textHeight, double value, string unit)
         {
             DrawLine(block, transaction, new Point3d(-tickLength, y, 0.0), new Point3d(0.0, y, 0.0), TextLayer, TextColour);
-            DrawText(block, transaction, new Point3d(-tickLength * 1.5, y, 0.0), FormatValue(value) + " " + unit,
-                     textHeight, TextHorizontalMode.TextRight, TextVerticalMode.TextVerticalMid, TextLayer, TextColour);
+            DrawAttribute(block, transaction, tag, new Point3d(-tickLength * 1.5, y, 0.0), FormatValue(value) + " " + unit,
+                         textHeight, TextHorizontalMode.TextRight, TextVerticalMode.TextVerticalMid, TextLayer, TextColour);
         }
 
         private static void DrawLine(BlockTableRecord block, Transaction transaction,
@@ -371,16 +419,30 @@ namespace ContinuousBeam.BricsCAD
             transaction.AddNewlyCreatedDBObject(line, true);
         }
 
-        private static void DrawText(BlockTableRecord block, Transaction transaction, Point3d position, string text,
-                                     double height, TextHorizontalMode horizontal, TextVerticalMode vertical,
-                                     string layer, short? colour)
+        /// <summary>
+        /// Adds a label as a block attribute definition (tagged, non-constant) rather than a
+        /// plain DBText: the auto-computed height is only ever a starting guess (it scales with
+        /// the beam's own length, so a long beam and a short one can end up with wildly different
+        /// text sizes), and an attribute can be resized per instance afterward — either directly
+        /// through Properties, like any text, or in bulk across many instances at once with
+        /// BricsCAD's attribute-edit commands, by tag. <see cref="InsertBlockReference"/>
+        /// synthesizes the matching AttributeReference when this block is inserted.
+        /// </summary>
+        private static void DrawAttribute(BlockTableRecord block, Transaction transaction, string tag, Point3d position,
+                                          string text, double height, TextHorizontalMode horizontal,
+                                          TextVerticalMode vertical, string layer, short? colour)
         {
-            var label = new DBText();
+            var label = new AttributeDefinition();
             label.SetDatabaseDefaults();
             label.Layer = layer;
             label.Height = height;
             label.TextString = text;
             label.Position = position;
+            label.Tag = tag;
+            label.Prompt = tag;
+            label.Constant = false;
+            label.Verifiable = false;
+            label.Invisible = false;
             if (colour.HasValue) label.Color = Color.FromColorIndex(ColorMethod.ByAci, colour.Value);
             if (horizontal != TextHorizontalMode.TextLeft || vertical != TextVerticalMode.TextBase)
             {
@@ -490,6 +552,20 @@ namespace ContinuousBeam.BricsCAD
             var reference = new BlockReference(position, block.ObjectId);
             modelSpace.AppendEntity(reference);
             transaction.AddNewlyCreatedDBObject(reference, true);
+
+            // Interactive INSERT synthesizes an AttributeReference per AttributeDefinition
+            // automatically; programmatic insertion does not, so it is done explicitly here —
+            // without this, the labels drawn by DrawAttribute would never actually appear on
+            // the reference, only in the (invisible, unreferenced) block definition.
+            foreach (ObjectId entityId in block)
+            {
+                if (transaction.GetObject(entityId, OpenMode.ForRead) is not AttributeDefinition attributeDefinition) continue;
+                if (attributeDefinition.Constant) continue;
+                var attributeReference = new AttributeReference();
+                attributeReference.SetAttributeFromBlock(attributeDefinition, reference.BlockTransform);
+                reference.AttributeCollection.AppendAttribute(attributeReference);
+                transaction.AddNewlyCreatedDBObject(attributeReference, true);
+            }
         }
     }
 }

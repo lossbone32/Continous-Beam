@@ -110,7 +110,18 @@ namespace ContinuousBeam.Core.Analysis
             for (int node = 0; node < result.NodePositionsMm.Count; node++)
             {
                 double lever = x - result.NodePositionsMm[node];
-                if (lever > Tolerance) moment += result.VerticalReactionsKn[node] * lever;
+                if (lever > Tolerance)
+                {
+                    moment += result.VerticalReactionsKn[node] * lever;
+                    // A fixed support's reaction couple contributes the same amount at every cut
+                    // to its right, regardless of lever arm. Dropping this term (as before) silently
+                    // discarded the hogging moment a fixed support restrains — the drawn diagram
+                    // then looked like a simply-supported span even where the beam is fixed.
+                    // ReactionMomentsKnMm is counter-clockwise-positive; the sagging-positive
+                    // moment-of-forces-to-the-left convention used above is clockwise-positive,
+                    // so the couple's own sign is subtracted here.
+                    moment -= result.ReactionMomentsKnMm[node];
+                }
             }
             foreach (PointLoad pointLoad in model.PointLoads)
             {
