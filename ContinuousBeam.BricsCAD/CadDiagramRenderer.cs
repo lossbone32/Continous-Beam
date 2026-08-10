@@ -12,15 +12,18 @@ namespace ContinuousBeam.BricsCAD
     /// <summary>
     /// Draws reactions above, and deflection, shear and moment as three stacked bands below,
     /// the beam. Every band uses the same convention: a positive ordinate is plotted below its
-    /// datum and filled blue, a negative ordinate is plotted above and filled red. The extreme
-    /// ordinate of each band is ticked and labelled at the left margin.
+    /// datum and filled green, a negative ordinate is plotted above and filled orange. Every
+    /// filled lobe gets a full closed outline, not just along its curved top, so it always
+    /// shows a boundary regardless of hatch rendering or FILLMODE. The extreme ordinate of
+    /// each band is ticked, labelled in white, and the two ticks are joined by a vertical
+    /// bracket so the band's range reads at a glance.
     ///
     /// Everything drawn by one Draw() call lives inside a single block, named after the source
     /// Dummy block's stable handle. A second CBEAMCALC on the same beam replaces just that
     /// block, so recalculating one beam never disturbs another beam's results in the same
-    /// drawing. Each beam also gets its own accent colour (titles, tick labels, reaction
-    /// arrows) chosen deterministically from its handle, so multiple beams stay visually
-    /// distinguishable; the red/blue sign convention on the diagrams themselves never changes.
+    /// drawing. Each beam's reaction arrows get their own accent colour chosen deterministically
+    /// from its handle, so multiple beams stay visually distinguishable at the arrows even
+    /// though every label is plain white and the sign convention never changes.
     /// </summary>
     internal sealed class CadDiagramRenderer
     {
@@ -33,14 +36,14 @@ namespace ContinuousBeam.BricsCAD
         private const string BlockNamePrefix = "CB-RESULT-";
 
         private const short AxisColour = 8;       // grey datum lines
-        private const short LabelColour = 2;      // yellow layer default; overridden per-beam below
-        private const short AboveColour = 1;      // red   - ordinate plotted above the datum
-        private const short BelowColour = 5;      // blue  - ordinate plotted below the datum
-        private const short CurveColour = 7;      // white - outline of the deflected shape
+        private const short TextColour = 7;       // white - every label, uniformly
+        private const short AboveColour = 30;     // orange - ordinate plotted above the datum
+        private const short BelowColour = 3;      // green  - ordinate plotted below the datum
+        private const short CurveColour = 7;      // white  - outline of the deflected shape
 
-        // Deliberately excludes red, blue, white, grey and black so a beam's accent colour is
-        // never confused with the fixed sign colours or the neutral axis/curve colours.
-        private static readonly short[] AccentPalette = { 2, 3, 4, 6, 30, 140, 92, 213, 170, 50 };
+        // Deliberately excludes orange, green, white, grey and black so a beam's accent colour
+        // is never confused with the fixed sign colours, the labels, or the neutral axis lines.
+        private static readonly short[] AccentPalette = { 1, 2, 4, 5, 6, 140, 213 };
 
         private const double Epsilon = 1e-7;
 
@@ -84,8 +87,8 @@ namespace ContinuousBeam.BricsCAD
                 EnsureLayer(database, transaction, DeflectionLayer, CurveColour);
                 EnsureLayer(database, transaction, ShearLayer, AboveColour);
                 EnsureLayer(database, transaction, MomentLayer, BelowColour);
-                EnsureLayer(database, transaction, TextLayer, LabelColour);
-                EnsureLayer(database, transaction, ReactionsLayer, LabelColour);
+                EnsureLayer(database, transaction, TextLayer, TextColour);
+                EnsureLayer(database, transaction, ReactionsLayer, TextColour);
 
                 // Replace, never stack: a second CBEAMCALC on this beam must not overlay the
                 // first run, but must also leave every other beam's result block untouched.
@@ -96,7 +99,7 @@ namespace ContinuousBeam.BricsCAD
                 for (int index = 0; index < bands.Length; index++)
                 {
                     DrawBand(block, transaction, bands[index], firstDatumY - index * pitch,
-                             length, halfHeight, textHeight, accent);
+                             length, halfHeight, textHeight);
                 }
 
                 InsertBlockReference(database, transaction, blockName, beamOrigin);
@@ -151,14 +154,14 @@ namespace ContinuousBeam.BricsCAD
                 DrawUpArrow(block, transaction, x, tailY, 0.0, headLength, headWidth, ReactionsLayer, accent);
                 DrawText(block, transaction, new Point3d(x, tailY - textHeight * 0.5, 0.0),
                          FormatValue(reaction) + " kN", textHeight,
-                         TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, accent);
+                         TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
 
                 double moment = result.ReactionMomentsKnMm[node];
                 if (Math.Abs(moment) > 1e-4)
                 {
                     DrawText(block, transaction, new Point3d(x, tailY - textHeight * 1.9, 0.0),
                              "M=" + FormatValue(moment / 1000.0) + " kNm", textHeight,
-                             TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, accent);
+                             TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, ReactionsLayer, TextColour);
                 }
             }
         }
@@ -178,13 +181,13 @@ namespace ContinuousBeam.BricsCAD
         }
 
         private static void DrawBand(BlockTableRecord block, Transaction transaction, Band band, double datumY,
-                                     double length, double halfHeight, double textHeight, short accent)
+                                     double length, double halfHeight, double textHeight)
         {
             DrawLine(block, transaction, new Point3d(0.0, datumY, 0.0),
                      new Point3d(length, datumY, 0.0), AxisLayer, null);
 
             DrawText(block, transaction, new Point3d(length * 0.02, datumY + halfHeight, 0.0),
-                     band.Title, textHeight, TextHorizontalMode.TextLeft, TextVerticalMode.TextBase, TextLayer, accent);
+                     band.Title, textHeight, TextHorizontalMode.TextLeft, TextVerticalMode.TextBase, TextLayer, TextColour);
 
             IReadOnlyList<DiagramPoint> points = band.Points;
             if (points.Count < 2) return;
@@ -218,15 +221,23 @@ namespace ContinuousBeam.BricsCAD
                 if (runPeak < peak * 1e-9) continue;   // run lies on the datum; nothing to fill
 
                 short colour = runExtreme < 0.0 ? AboveColour : BelowColour;
-                FillToDatum(block, transaction, curve, datumY, band.Layer, colour);
-                DrawCurve(block, transaction, curve, band.Layer, band.OutlineColour ?? colour);
+                FillToDatum(block, transaction, curve, datumY, band.Layer, colour, band.OutlineColour ?? colour);
             }
 
             double tickLength = length * 0.014;
-            if (Math.Abs(minimum) > Epsilon)
-                DrawValueLabel(block, transaction, Project(minimum, datumY, scale), tickLength, textHeight, minimum, band.Unit, accent);
-            if (Math.Abs(maximum) > Epsilon)
-                DrawValueLabel(block, transaction, Project(maximum, datumY, scale), tickLength, textHeight, maximum, band.Unit, accent);
+            bool hasMinimumLabel = Math.Abs(minimum) > Epsilon;
+            bool hasMaximumLabel = Math.Abs(maximum) > Epsilon;
+            if (hasMinimumLabel)
+                DrawValueLabel(block, transaction, Project(minimum, datumY, scale), tickLength, textHeight, minimum, band.Unit);
+            if (hasMaximumLabel)
+                DrawValueLabel(block, transaction, Project(maximum, datumY, scale), tickLength, textHeight, maximum, band.Unit);
+            if (hasMinimumLabel && hasMaximumLabel)
+            {
+                // Joins the two extreme ticks into one dimension-style bracket, so the band's
+                // full range reads at a glance instead of two disconnected numbers.
+                DrawLine(block, transaction, new Point3d(-tickLength, Project(minimum, datumY, scale), 0.0),
+                         new Point3d(-tickLength, Project(maximum, datumY, scale), 0.0), TextLayer, TextColour);
+            }
         }
 
         /// <summary>Positive ordinates plot below the datum, matching the Beam 4 diagram convention.</summary>
@@ -262,15 +273,18 @@ namespace ContinuousBeam.BricsCAD
             return runs;
         }
 
-        private static void FillToDatum(BlockTableRecord block, Transaction transaction,
-                                        IReadOnlyList<Point2d> curve, double datumY, string layer, short colour)
+        private static void FillToDatum(BlockTableRecord block, Transaction transaction, IReadOnlyList<Point2d> curve,
+                                        double datumY, string layer, short fillColour, short outlineColour)
         {
             var loop = new List<Point2d>(curve);
             AppendIfDistinct(loop, new Point2d(curve[curve.Count - 1].X, datumY));
             AppendIfDistinct(loop, new Point2d(curve[0].X, datumY));
             AppendIfDistinct(loop, loop[0]);
             if (loop.Count < 4) return;   // degenerate sliver, nothing to shade
-            FillPolygon(block, transaction, loop, layer, colour);
+            FillPolygon(block, transaction, loop, layer, fillColour);
+            // A solid hatch alone can render with no visible edge; trace the full closed loop
+            // so every lobe always has a clean boundary, not just along its curved top.
+            DrawClosedOutline(block, transaction, loop, layer, outlineColour);
         }
 
         private static void FillPolygon(BlockTableRecord block, Transaction transaction,
@@ -299,26 +313,28 @@ namespace ContinuousBeam.BricsCAD
             hatch.EvaluateHatch(true);
         }
 
-        private static void DrawCurve(BlockTableRecord block, Transaction transaction,
-                                      IReadOnlyList<Point2d> curve, string layer, short colour)
+        private static void DrawClosedOutline(BlockTableRecord block, Transaction transaction,
+                                              IReadOnlyList<Point2d> loop, string layer, short colour)
         {
-            // Drawn over the shading so the diagram still reads when FILLMODE is off.
+            // Drawn over the shading so every lobe reads as a distinct shape even when
+            // FILLMODE is off or the hatch itself renders without a boundary.
             var polyline = new Polyline();
             polyline.SetDatabaseDefaults();
             polyline.Layer = layer;
             polyline.Color = Color.FromColorIndex(ColorMethod.ByAci, colour);
-            for (int index = 0; index < curve.Count; index++)
-                polyline.AddVertexAt(index, curve[index], 0.0, 0.0, 0.0);
+            for (int index = 0; index < loop.Count; index++)
+                polyline.AddVertexAt(index, loop[index], 0.0, 0.0, 0.0);
+            polyline.Closed = true;
             block.AppendEntity(polyline);
             transaction.AddNewlyCreatedDBObject(polyline, true);
         }
 
         private static void DrawValueLabel(BlockTableRecord block, Transaction transaction, double y,
-                                           double tickLength, double textHeight, double value, string unit, short accent)
+                                           double tickLength, double textHeight, double value, string unit)
         {
-            DrawLine(block, transaction, new Point3d(-tickLength, y, 0.0), new Point3d(0.0, y, 0.0), TextLayer, null);
+            DrawLine(block, transaction, new Point3d(-tickLength, y, 0.0), new Point3d(0.0, y, 0.0), TextLayer, TextColour);
             DrawText(block, transaction, new Point3d(-tickLength * 1.5, y, 0.0), FormatValue(value) + " " + unit,
-                     textHeight, TextHorizontalMode.TextRight, TextVerticalMode.TextVerticalMid, TextLayer, accent);
+                     textHeight, TextHorizontalMode.TextRight, TextVerticalMode.TextVerticalMid, TextLayer, TextColour);
         }
 
         private static void DrawLine(BlockTableRecord block, Transaction transaction,

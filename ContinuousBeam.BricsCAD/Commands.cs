@@ -70,6 +70,7 @@ namespace ContinuousBeam.BricsCAD
                 if (renderer.ReplacedPreviousResult)
                     editor.WriteMessage("\nReplaced the previous result block for this beam; other beams in the drawing were left untouched.");
                 editor.WriteMessage("\nReactions, deflection, shear and moment were drawn as a single block at the beam origin.");
+                ToastPopup.ShowFor("Results are drawn!");
             }
             catch (System.Exception exception)
             {
