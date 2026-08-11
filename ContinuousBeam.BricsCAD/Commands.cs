@@ -12,6 +12,8 @@ namespace ContinuousBeam.BricsCAD
 {
     public sealed class Commands : IExtensionApplication
     {
+        private static CbPanelForm? panel;
+
         public void Initialize()
         {
             // Kept silent: a CAD plug-in should not interrupt drawing startup.
@@ -19,6 +21,93 @@ namespace ContinuousBeam.BricsCAD
 
         public void Terminate()
         {
+            BeamBlockInserter.ReleaseReferenceDatabase();
+        }
+
+        [CommandMethod("CBPANEL")]
+        public static void ShowPanel()
+        {
+            if (panel == null || panel.IsDisposed)
+            {
+                panel = new CbPanelForm();
+                panel.Show();
+            }
+            else
+            {
+                panel.Activate();
+            }
+        }
+
+        [CommandMethod("CBINSERTBEAM")]
+        public static void InsertBeam()
+        {
+            Document document = Application.DocumentManager.MdiActiveDocument;
+            Editor editor = document.Editor;
+            PromptPointResult pick = editor.GetPoint("\nInsertion point for beam Dummy block: ");
+            if (pick.Status != PromptStatus.OK) return;
+
+            try
+            {
+                using (var transaction = document.Database.TransactionManager.StartTransaction())
+                {
+                    BeamBlockInserter.InsertBeam(document.Database, transaction, pick.Value, PendingBeamInsert.Name,
+                        PendingBeamInsert.AreaCm2, PendingBeamInsert.ModulusNmm2, PendingBeamInsert.InertiaCm4,
+                        PendingBeamInsert.SectionModulusCm3, PendingBeamInsert.LengthMm);
+                    transaction.Commit();
+                }
+                editor.WriteMessage("\nBeam block inserted.");
+            }
+            catch (System.Exception exception)
+            {
+                editor.WriteMessage("\nCBINSERTBEAM error: " + exception.Message);
+            }
+        }
+
+        [CommandMethod("CBINSERTSUPPORT")]
+        public static void InsertSupport()
+        {
+            Document document = Application.DocumentManager.MdiActiveDocument;
+            Editor editor = document.Editor;
+            PromptPointResult pick = editor.GetPoint("\nInsertion point for support block: ");
+            if (pick.Status != PromptStatus.OK) return;
+
+            try
+            {
+                using (var transaction = document.Database.TransactionManager.StartTransaction())
+                {
+                    BeamBlockInserter.InsertSupport(document.Database, transaction, pick.Value, PendingSupportInsert.BlockName);
+                    transaction.Commit();
+                }
+                editor.WriteMessage("\nSupport block inserted.");
+            }
+            catch (System.Exception exception)
+            {
+                editor.WriteMessage("\nCBINSERTSUPPORT error: " + exception.Message);
+            }
+        }
+
+        [CommandMethod("CBINSERTLOAD")]
+        public static void InsertLoad()
+        {
+            Document document = Application.DocumentManager.MdiActiveDocument;
+            Editor editor = document.Editor;
+            PromptPointResult pick = editor.GetPoint("\nInsertion point for load block: ");
+            if (pick.Status != PromptStatus.OK) return;
+
+            try
+            {
+                using (var transaction = document.Database.TransactionManager.StartTransaction())
+                {
+                    BeamBlockInserter.InsertLoad(document.Database, transaction, pick.Value,
+                        PendingLoadInsert.Kind, PendingLoadInsert.Value, PendingLoadInsert.LengthMm);
+                    transaction.Commit();
+                }
+                editor.WriteMessage("\nLoad block inserted.");
+            }
+            catch (System.Exception exception)
+            {
+                editor.WriteMessage("\nCBINSERTLOAD error: " + exception.Message);
+            }
         }
 
         [CommandMethod("CBEAMABOUT")]

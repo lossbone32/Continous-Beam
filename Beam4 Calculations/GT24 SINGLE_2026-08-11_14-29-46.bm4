@@ -1,0 +1,103 @@
+{
+  "islocked": false,
+  "file": {
+    "folder": "C:\\00 Work\\04 Lisp\\Continous Beam\\Beam4 Calculations",
+    "name": "GT24 SINGLE",
+    "extension": ".bm4",
+    "Exists": true,
+    "Path": "C:\\00 Work\\04 Lisp\\Continous Beam\\Beam4 Calculations\\GT24 SINGLE_2026-08-11_14-29-46.bm4"
+  },
+  "customer": {
+    "customerName": "",
+    "projectName": "",
+    "structureName": "",
+    "jobNo": "",
+    "versionName": "",
+    "date": "",
+    "drawing": "",
+    "sheet": "",
+    "totalsheets": "",
+    "rev": null,
+    "by": null,
+    "approved": null
+  },
+  "fixLeft": {
+    "mode": 1,
+    "active": false
+  },
+  "fixRight": {
+    "mode": 1,
+    "active": false
+  },
+  "symmetry": {
+    "mode": 2,
+    "active": false
+  },
+  "span": {
+    "Length": 4000,
+    "minspacing": 60
+  },
+  "spec": {
+    "Name": "GT24 SINGLE",
+    "EI": 800,
+    "GA": 0,
+    "SWeight": 0,
+    "libraryname": "Saved with File"
+  },
+  "supports": [
+    {
+      "position": 300,
+      "stiffness": 0.0
+    },
+    {
+      "position": 800,
+      "stiffness": 0.0
+    },
+    {
+      "position": 1300,
+      "stiffness": 0.0
+    },
+    {
+      "position": 1800,
+      "stiffness": 0.0
+    },
+    {
+      "position": 2300,
+      "stiffness": 0.0
+    },
+    {
+      "position": 2800,
+      "stiffness": 0.0
+    },
+    {
+      "position": 3300,
+      "stiffness": 0.0
+    }
+  ],
+  "udl": {
+    "load": 0.0
+  },
+  "ploads": [
+
+  ],
+  "tloads": [
+    {
+      "startPosition": 0,
+      "endPosition": 4000,
+      "startLoad": 10,
+      "endLoad": 0
+    },
+    {
+      "startPosition": 0,
+      "endPosition": 4000,
+      "startLoad": 50,
+      "endLoad": 50
+    }
+  ],
+  "spotvalues": [],
+  "dims": [],
+  "loadfactor": {
+    "value": 1.0
+  }
+}
+
