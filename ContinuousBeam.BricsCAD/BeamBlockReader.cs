@@ -53,7 +53,9 @@ namespace ContinuousBeam.BricsCAD
                 {
                     supports.Add(new Support(block.Position.X, restrainVertical: true, restrainRotation: false));
                 }
-                else if (name == "SINGLE LOAD")
+                // "SINGLE LOAD" is this project's own test-drawing block; "SF_D..." is PERI's
+                // Single Force block family (SF_D1, SF_D2, ...) used in real PERIstatics drawings.
+                else if (name == "SINGLE LOAD" || name.Contains("SF_D"))
                 {
                     pointLoads.Add(new PointLoad(block.Position.X, RequiredNumber(Attribute(block, transaction, "VALUE"), "Single Load VALUE")));
                 }

@@ -1,0 +1,82 @@
+# Continuous Beam Calculator — v0.3 **BETA**
+
+Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
+
+> **This is a beta.** Check the numbers before anything goes out the door. Do not use the
+> results on issued drawings without a hand check or a second opinion.
+
+## Before you start
+
+| Requirement | Note |
+| --- | --- |
+| **BricsCAD V26 (64-bit)** | V25 and older will not work — V26 changed to a .NET 8 plug-in host. |
+| **.NET 8 Desktop Runtime (x64)** | Free from Microsoft. Get the **Desktop** runtime, not the plain one. |
+| **Administrator rights** | The install step writes one registry key so BricsCAD finds the plug-in at startup. |
+
+## Install
+
+1. **Before extracting**, right-click the downloaded zip → **Properties** → tick **Unblock** →
+   **OK**. Windows blocks files that came from the internet, and BricsCAD will refuse to load
+   an unblocked DLL either way.
+2. Extract the zip anywhere — Desktop, Downloads, it doesn't matter. Keep all the extracted
+   files together in the same folder.
+3. Open **PowerShell as Administrator**: click Start, type `PowerShell`, right-click
+   **Windows PowerShell** → **Run as administrator** → **Yes** on the prompt.
+4. In that admin PowerShell window, run (adjust the path to wherever you extracted the zip):
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1"
+   ```
+
+   You should see:
+
+   ```
+   Registered ContinuousBeam -> C:\ProgramData\ContinuousBeam\ContinuousBeam.BricsCAD.dll
+   Restart BricsCAD, then run CBEAMABOUT.
+   ```
+5. Fully close BricsCAD — check Task Manager for a lingering `bricscad.exe` if you're not
+   sure — then reopen it.
+
+## Use it
+
+1. Type `CBEAMABOUT` and press Enter. You should see the version line in the command bar —
+   that confirms it is installed.
+2. Type `CBEAMCALC`.
+3. Select your Dummy beam, support and load blocks, then press Enter.
+4. Reactions, deflection, shear and moment are drawn as their own blocks at the beam origin,
+   and the numbers are printed in the command bar.
+
+Re-running `CBEAMCALC` on the same beam replaces that beam's previous result blocks. Other
+beams in the drawing are left alone.
+
+## Uninstall
+
+From an admin PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1" -Uninstall
+```
+
+That removes the registry entry and the copied files from `C:\ProgramData\ContinuousBeam`.
+Nothing else on your PC is touched.
+
+## If it does not load
+
+Try these in order:
+
+1. Confirm you unblocked the zip **before** extracting (step 1 above). If unsure, delete the
+   extracted folder, re-download, unblock, extract again.
+2. Confirm the .NET 8 **Desktop** Runtime x64 is installed: open a command prompt and run
+   `dotnet --list-runtimes`. You need a line starting `Microsoft.WindowsDesktop.App 8.`.
+3. Confirm you are on BricsCAD **V26** (`Help → About`).
+4. Confirm `install.ps1` printed `Registered ContinuousBeam -> ...` with no errors. If it says
+   "must be run from an elevated ... PowerShell", you skipped **Run as administrator**.
+5. **If you see a popup or command-line error mentioning "Application Control policy has
+   blocked this file"** — this is Windows Smart App Control, not a bug in the plug-in. It
+   blocks unsigned code on some PCs and not others. Screenshot the exact wording and send it
+   back; this is a known open issue, not something to try to work around yourself.
+
+## Reporting problems
+
+Send back: what you typed, what the command bar said, your BricsCAD version, and the drawing
+if you can share it. The command-bar text is the most useful part — copy it out with `F2`.
