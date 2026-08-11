@@ -58,7 +58,8 @@ namespace ContinuousBeam.Core.Analysis
                 AddIfDifferent(shear, x, shearBefore);
                 AddIfDifferent(shear, x, shearAfter);
                 AddIfDifferent(deflection, x, DeflectionAt(result, x));
-                AddIfDifferent(moment, x, MomentAt(model, result, x) / 1000.0);
+                AddIfDifferent(moment, x, MomentAt(model, result, x, includeConcentratedAtX: false) / 1000.0);
+                AddIfDifferent(moment, x, MomentAt(model, result, x, includeConcentratedAtX: true) / 1000.0);
 
                 if (eventIndex == events.Count - 1) continue;
                 double next = events[eventIndex + 1];
@@ -67,7 +68,7 @@ namespace ContinuousBeam.Core.Analysis
                     double interiorX = x + (next - x) * sample / samplesPerInterval;
                     AddIfDifferent(shear, interiorX, ShearAt(model, result, interiorX, includeConcentratedAtX: true));
                     AddIfDifferent(deflection, interiorX, DeflectionAt(result, interiorX));
-                    AddIfDifferent(moment, interiorX, MomentAt(model, result, interiorX) / 1000.0);
+                    AddIfDifferent(moment, interiorX, MomentAt(model, result, interiorX, includeConcentratedAtX: true) / 1000.0);
                 }
             }
 
@@ -104,7 +105,13 @@ namespace ContinuousBeam.Core.Analysis
             return shear;
         }
 
-        private static double MomentAt(BeamModel model, BeamAnalysisResult result, double x)
+        // includeConcentratedAtX mirrors ShearAt's own before/after split: a fixed support's
+        // reaction couple is a concentrated moment, so the diagram jumps by its full value right
+        // at the support, the same way shear jumps at a point load. Without this split, a cut
+        // exactly at the support (lever == 0) picked up neither side's true value - it excluded
+        // the couple entirely and read 0, so the diagram's largest sampled ordinate ended up
+        // several elements away from the support, already decayed from the true peak.
+        private static double MomentAt(BeamModel model, BeamAnalysisResult result, double x, bool includeConcentratedAtX)
         {
             double moment = 0.0;
             for (int node = 0; node < result.NodePositionsMm.Count; node++)
@@ -113,13 +120,15 @@ namespace ContinuousBeam.Core.Analysis
                 if (lever > Tolerance)
                 {
                     moment += result.VerticalReactionsKn[node] * lever;
-                    // A fixed support's reaction couple contributes the same amount at every cut
-                    // to its right, regardless of lever arm. Dropping this term (as before) silently
-                    // discarded the hogging moment a fixed support restrains — the drawn diagram
-                    // then looked like a simply-supported span even where the beam is fixed.
                     // ReactionMomentsKnMm is counter-clockwise-positive; the sagging-positive
                     // moment-of-forces-to-the-left convention used above is clockwise-positive,
                     // so the couple's own sign is subtracted here.
+                    moment -= result.ReactionMomentsKnMm[node];
+                }
+                else if (includeConcentratedAtX && Math.Abs(lever) <= Tolerance)
+                {
+                    // The reaction force itself contributes zero moment at its own location
+                    // (lever = 0); only the couple is concentrated there.
                     moment -= result.ReactionMomentsKnMm[node];
                 }
             }

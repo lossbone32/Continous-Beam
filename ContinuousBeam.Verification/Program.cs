@@ -64,6 +64,13 @@ namespace ContinuousBeam.Verification
             // convention), not read like a simply-supported span. M(x) = -P*(L-x).
             BeamDiagrams diagrams = new DiagramCalculator().Calculate(beam, result);
             AssertNear(-30.0, MomentDiagramAt(diagrams, 3000.0), "cantilever: mid-span moment diagram");
+
+            // Guards against the diagram's largest ordinate landing short of the true fixed-end
+            // moment: a cut taken exactly at the support with no "after" sample reads 0 there
+            // (the reaction couple is concentrated, so it needs the same before/after split as a
+            // point load does in the shear diagram), leaving the drawn peak several elements
+            // away from the support and already decayed from the true value.
+            AssertNear(60.0, MaxAbsMoment(diagrams), "cantilever: moment diagram peaks at the fixed end");
         }
 
         // Guards the fixed-support classification bug: a fixed support misread as a pin (no
@@ -83,6 +90,7 @@ namespace ContinuousBeam.Verification
             AssertNear(16.2, ReactionMomentAt(result, 0.0) / 1000.0, "UDL cantilever: fixed-end moment");
             // M(x) = -w(L-x)^2 / 2
             AssertNear(-4.05, MomentDiagramAt(diagrams, 900.0), "UDL cantilever: mid-span moment diagram");
+            AssertNear(16.2, MaxAbsMoment(diagrams), "UDL cantilever: moment diagram peaks at the fixed end");
 
             double tipDeflection = 0.0;
             foreach (DiagramPoint point in diagrams.DeflectionMm) tipDeflection = Math.Min(tipDeflection, point.Value);
@@ -127,6 +135,13 @@ namespace ContinuousBeam.Verification
             foreach (DiagramPoint point in diagrams.MomentKnM)
                 if (Math.Abs(point.PositionMm - positionMm) < 1e-3) return point.Value;
             throw new InvalidOperationException($"No moment diagram sample at {positionMm} mm.");
+        }
+
+        private static double MaxAbsMoment(BeamDiagrams diagrams)
+        {
+            double max = 0.0;
+            foreach (DiagramPoint point in diagrams.MomentKnM) max = Math.Max(max, Math.Abs(point.Value));
+            return max;
         }
 
         private static void SimplySupportedUniformLoadDiagram()

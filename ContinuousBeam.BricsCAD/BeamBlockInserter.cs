@@ -21,6 +21,13 @@ namespace ContinuousBeam.BricsCAD
         // be resolved relative to the installed plug-in instead of a fixed local path.
         private const string ReferenceDrawingPath = @"C:\00 Work\04 Lisp\Continous Beam\Beam-Support-Loads.dxf";
 
+        // Every support/load symbol in the reference drawing's own example layout is inserted at
+        // this scale (confirmed on RPB_10, Fixed Support and SF_D2 instances there - group codes
+        // 41/42/43 all read 50.0): the block geometry is authored small and drawn at 1:50. The
+        // Dummy block is not a drafting symbol - its instances in that same drawing carry no
+        // scale override at all (i.e. 1:1) - so it is left unscaled.
+        private const double SymbolInsertionScale = 50.0;
+
         private static Database? referenceDatabase;
 
         public static void InsertBeam(Database database, Point3d position, string name,
@@ -31,7 +38,7 @@ namespace ContinuousBeam.BricsCAD
             ObjectId blockDefId = EnsureBlockDefinition(database, "Dummy");
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                BlockReference reference = InsertReference(database, transaction, blockDefId, position);
+                BlockReference reference = InsertReference(database, transaction, blockDefId, position, 1.0);
                 var section = new BeamSectionPreset(name, areaCm2, modulusNmm2, inertiaCm4, sectionModulusCm3);
                 SetAttribute(reference, transaction, "DUMMY_DEF", section.ToDummyDefinition());
                 SetDynamicProperty(reference, "Abstand", lengthMm);
@@ -44,7 +51,7 @@ namespace ContinuousBeam.BricsCAD
             ObjectId blockDefId = EnsureBlockDefinition(database, blockName);
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                InsertReference(database, transaction, blockDefId, position);
+                InsertReference(database, transaction, blockDefId, position, SymbolInsertionScale);
                 transaction.Commit();
             }
         }
@@ -63,7 +70,7 @@ namespace ContinuousBeam.BricsCAD
                     ObjectId blockDefId = EnsureBlockDefinition(database, "SF_D2");
                     using (Transaction transaction = database.TransactionManager.StartTransaction())
                     {
-                        BlockReference reference = InsertReference(database, transaction, blockDefId, position);
+                        BlockReference reference = InsertReference(database, transaction, blockDefId, position, SymbolInsertionScale);
                         SetAttribute(reference, transaction, "VALUE", FormatNumber(value));
                         transaction.Commit();
                     }
@@ -80,21 +87,14 @@ namespace ContinuousBeam.BricsCAD
             ObjectId blockDefId = EnsureBlockDefinition(database, blockName);
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                BlockReference reference = InsertReference(database, transaction, blockDefId, position);
+                BlockReference reference = InsertReference(database, transaction, blockDefId, position, SymbolInsertionScale);
                 SetAttribute(reference, transaction, valueTag, FormatNumber(value));
                 SetDynamicProperty(reference, "Length", lengthMm);
                 transaction.Commit();
             }
         }
 
-        /// <summary>
-        /// Block table record for <paramref name="blockName"/>, importing it from the reference
-        /// drawing on first use. Runs its own short transaction for the existence check, then -
-        /// only if a definition needs importing - calls Database.Insert with no transaction open
-        /// on <paramref name="database"/> at all: calling it while a transaction from this same
-        /// database is still active is what throws eSelfReference, even though source and
-        /// destination are genuinely different databases.
-        /// </summary>
+        /// <summary>Block table record for <paramref name="blockName"/>, importing it from the reference drawing on first use.</summary>
         private static ObjectId EnsureBlockDefinition(Database database, string blockName)
         {
             using (Transaction transaction = database.TransactionManager.StartTransaction())
@@ -109,7 +109,37 @@ namespace ContinuousBeam.BricsCAD
                 transaction.Commit();
             }
 
-            return database.Insert(blockName, ReferenceDatabase(), true);
+            return ImportBlockDefinition(database, blockName);
+        }
+
+        /// <summary>
+        /// Deep-clones one block definition - and everything it depends on: nested anonymous
+        /// dynamic-block evaluator blocks, layers, text styles - from the reference drawing into
+        /// <paramref name="destination"/>. Uses WblockCloneObjects rather than Database.Insert:
+        /// Insert reliably threw eSelfReference for these blocks even with no transaction open on
+        /// the destination, while the lower-level clone underneath it (which Insert itself calls)
+        /// does not.
+        /// </summary>
+        private static ObjectId ImportBlockDefinition(Database destination, string blockName)
+        {
+            Database source = ReferenceDatabase();
+            ObjectId sourceBlockId;
+            using (Transaction sourceTransaction = source.TransactionManager.StartTransaction())
+            {
+                var sourceBlockTable = (BlockTable)sourceTransaction.GetObject(source.BlockTableId, OpenMode.ForRead);
+                if (!sourceBlockTable.Has(blockName))
+                    throw new InvalidOperationException("Reference drawing has no block named '" + blockName + "'.");
+                sourceBlockId = sourceBlockTable[blockName];
+                sourceTransaction.Commit();
+            }
+
+            var ids = new ObjectIdCollection { sourceBlockId };
+            var mapping = new IdMapping();
+            // Ignore, not Replace: a layer/text-style already in the destination (e.g. layer "0")
+            // must stay as the destination drawing has it, not be overwritten by the reference
+            // drawing's copy.
+            source.WblockCloneObjects(ids, destination.BlockTableId, mapping, DuplicateRecordCloning.Ignore, false);
+            return mapping[sourceBlockId].Value;
         }
 
         private static Database ReferenceDatabase()
@@ -132,11 +162,11 @@ namespace ContinuousBeam.BricsCAD
 
         // Mirrors CadDiagramRenderer.InsertBlockReference: interactive INSERT synthesizes an
         // AttributeReference per AttributeDefinition automatically; programmatic insertion does not.
-        private static BlockReference InsertReference(Database database, Transaction transaction, ObjectId blockDefId, Point3d position)
+        private static BlockReference InsertReference(Database database, Transaction transaction, ObjectId blockDefId, Point3d position, double scale)
         {
             var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
             var modelSpace = (BlockTableRecord)transaction.GetObject(blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
-            var reference = new BlockReference(position, blockDefId);
+            var reference = new BlockReference(position, blockDefId) { ScaleFactors = new Scale3d(scale) };
             modelSpace.AppendEntity(reference);
             transaction.AddNewlyCreatedDBObject(reference, true);
 
