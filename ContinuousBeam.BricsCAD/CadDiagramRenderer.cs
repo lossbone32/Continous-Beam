@@ -40,9 +40,12 @@ namespace ContinuousBeam.BricsCAD
 
         private const short AxisColour = 8;       // grey datum lines
         private const short TextColour = 7;       // white - every label, uniformly
-        private const short AboveColour = 30;     // orange - ordinate plotted above the datum
-        private const short BelowColour = 3;      // green  - ordinate plotted below the datum
-        private const short CurveColour = 7;      // white  - outline of the deflected shape
+        private const short CurveColour = 7;      // white  - outline of the deflected shape, and of every filled lobe
+
+        // True RGB rather than an AutoCAD Color Index entry, so the sign convention matches the
+        // approved swatches exactly instead of the closest available palette colour.
+        private static readonly Color AboveColour = Color.FromRgb(0xE1, 0x61, 0x18); // orange - ordinate plotted above the datum
+        private static readonly Color BelowColour = Color.FromRgb(0x32, 0x53, 0x34); // green  - ordinate plotted below the datum
 
         // Deliberately excludes orange, green, white, grey and black so a beam's accent colour
         // is never confused with the fixed sign colours, the labels, or the neutral axis lines.
@@ -75,23 +78,28 @@ namespace ContinuousBeam.BricsCAD
 
             // Deflection is solved positive-upward; the -1 factor reports it positive-downward
             // so a sagging span reads as a positive number, like the other two bands.
+            // Every band's outline is forced to white rather than falling back to the fill
+            // colour: a boundary drawn the same colour as the solid hatch beneath it is
+            // invisible, which was the reason shear and moment lobes read as having no
+            // boundary at all even though the outline entity was already being drawn.
+            Color outline = Aci(CurveColour);
             Band[] bands =
             {
-                new Band("DEFLECTION", "Deformations", "mm", diagrams.DeflectionMm, DeflectionLayer, -1.0, CurveColour),
-                new Band("SHEAR", "Shear Forces", "kN", diagrams.ShearKn, ShearLayer, 1.0, null),
-                new Band("MOMENT", "Moments", "kNm", diagrams.MomentKnM, MomentLayer, 1.0, null)
+                new Band("DEFLECTION", "Deformations", "mm", diagrams.DeflectionMm, DeflectionLayer, -1.0, outline),
+                new Band("SHEAR", "Shear Forces", "kN", diagrams.ShearKn, ShearLayer, 1.0, outline),
+                new Band("MOMENT", "Moments", "kNm", diagrams.MomentKnM, MomentLayer, 1.0, outline)
             };
 
             string prefix = "CB-" + beamHandle + "-";
 
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                EnsureLayer(database, transaction, AxisLayer, AxisColour);
-                EnsureLayer(database, transaction, DeflectionLayer, CurveColour);
+                EnsureLayer(database, transaction, AxisLayer, Aci(AxisColour));
+                EnsureLayer(database, transaction, DeflectionLayer, Aci(CurveColour));
                 EnsureLayer(database, transaction, ShearLayer, AboveColour);
                 EnsureLayer(database, transaction, MomentLayer, BelowColour);
-                EnsureLayer(database, transaction, TextLayer, TextColour);
-                EnsureLayer(database, transaction, ReactionsLayer, TextColour);
+                EnsureLayer(database, transaction, TextLayer, Aci(TextColour));
+                EnsureLayer(database, transaction, ReactionsLayer, Aci(TextColour));
 
                 // Clear every element belonging to this beam first: a second CBEAMCALC on the
                 // same beam must not overlay the first run, and clearing by prefix (rather than
@@ -136,7 +144,7 @@ namespace ContinuousBeam.BricsCAD
         private sealed class Band
         {
             public Band(string key, string title, string unit, IReadOnlyList<DiagramPoint> points, string layer,
-                        double factor, short? outlineColour)
+                        double factor, Color? outlineColour)
             {
                 Key = key;
                 Title = title;
@@ -157,7 +165,7 @@ namespace ContinuousBeam.BricsCAD
             public string Title { get; }
             public string Unit { get; }
             public string Layer { get; }
-            public short? OutlineColour { get; }
+            public Color? OutlineColour { get; }
             public IReadOnlyList<DiagramPoint> Points { get; }
         }
 
@@ -291,7 +299,7 @@ namespace ContinuousBeam.BricsCAD
                 }
                 if (runPeak < peak * 1e-9) continue;   // run lies on the datum; nothing to fill
 
-                short colour = runExtreme < 0.0 ? AboveColour : BelowColour;
+                Color colour = runExtreme < 0.0 ? AboveColour : BelowColour;
                 FillToDatum(block, transaction, curve, 0.0, band.Layer, colour, band.OutlineColour ?? colour);
             }
 
@@ -345,7 +353,7 @@ namespace ContinuousBeam.BricsCAD
         }
 
         private static void FillToDatum(BlockTableRecord block, Transaction transaction, IReadOnlyList<Point2d> curve,
-                                        double datumY, string layer, short fillColour, short outlineColour)
+                                        double datumY, string layer, Color fillColour, Color outlineColour)
         {
             var loop = new List<Point2d>(curve);
             AppendIfDistinct(loop, new Point2d(curve[curve.Count - 1].X, datumY));
@@ -360,6 +368,10 @@ namespace ContinuousBeam.BricsCAD
 
         private static void FillPolygon(BlockTableRecord block, Transaction transaction,
                                         IReadOnlyList<Point2d> loop, string layer, short colour)
+            => FillPolygon(block, transaction, loop, layer, Aci(colour));
+
+        private static void FillPolygon(BlockTableRecord block, Transaction transaction,
+                                        IReadOnlyList<Point2d> loop, string layer, Color colour)
         {
             if (loop.Count < 3) return;
 
@@ -374,7 +386,7 @@ namespace ContinuousBeam.BricsCAD
             var hatch = new Hatch();
             hatch.SetDatabaseDefaults();
             hatch.Layer = layer;
-            hatch.Color = Color.FromColorIndex(ColorMethod.ByAci, colour);
+            hatch.Color = colour;
             // The hatch must live in the database before its loop can be evaluated.
             block.AppendEntity(hatch);
             transaction.AddNewlyCreatedDBObject(hatch, true);
@@ -385,14 +397,16 @@ namespace ContinuousBeam.BricsCAD
         }
 
         private static void DrawClosedOutline(BlockTableRecord block, Transaction transaction,
-                                              IReadOnlyList<Point2d> loop, string layer, short colour)
+                                              IReadOnlyList<Point2d> loop, string layer, Color colour)
         {
             // Drawn over the shading so every lobe reads as a distinct shape even when
-            // FILLMODE is off or the hatch itself renders without a boundary.
+            // FILLMODE is off or the hatch itself renders without a boundary. The caller always
+            // passes a colour distinct from the fill (see the "outline" field built in Draw) —
+            // an outline painted the same colour as the solid hatch beneath it is invisible.
             var polyline = new Polyline();
             polyline.SetDatabaseDefaults();
             polyline.Layer = layer;
-            polyline.Color = Color.FromColorIndex(ColorMethod.ByAci, colour);
+            polyline.Color = colour;
             for (int index = 0; index < loop.Count; index++)
                 polyline.AddVertexAt(index, loop[index], 0.0, 0.0, 0.0);
             polyline.Closed = true;
@@ -484,10 +498,12 @@ namespace ContinuousBeam.BricsCAD
             return AccentPalette[index];
         }
 
-        private static void EnsureLayer(Database database, Transaction transaction, string name, short colourIndex)
+        /// <summary>Shorthand for an AutoCAD Color Index entry, for the constants that don't need true RGB.</summary>
+        private static Color Aci(short index) => Color.FromColorIndex(ColorMethod.ByAci, index);
+
+        private static void EnsureLayer(Database database, Transaction transaction, string name, Color colour)
         {
             var layers = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
-            Color colour = Color.FromColorIndex(ColorMethod.ByAci, colourIndex);
 
             if (layers.Has(name))
             {
