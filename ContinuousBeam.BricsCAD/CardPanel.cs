@@ -4,17 +4,16 @@ using System.Windows.Forms;
 
 namespace ContinuousBeam.BricsCAD
 {
-    /// <summary>A white, rounded-corner card with a hairline border, used for each CBPANEL section.</summary>
+    /// <summary>A dark, rounded-corner card with a hairline border, used for each CBPANEL section.</summary>
     internal sealed class CardPanel : Panel
     {
-        private static readonly Color BorderColour = Color.FromArgb(226, 226, 230);
         private const int CornerRadius = 14;
 
         public CardPanel()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
-            BackColor = Color.White;
+            BackColor = PanelTheme.CardBackground;
             Padding = new Padding(18, 14, 18, 16);
         }
 
@@ -24,8 +23,8 @@ namespace ContinuousBeam.BricsCAD
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
             using GraphicsPath path = RoundedRect(bounds, CornerRadius);
-            using var fill = new SolidBrush(Color.White);
-            using var pen = new Pen(BorderColour);
+            using var fill = new SolidBrush(PanelTheme.CardBackground);
+            using var pen = new Pen(PanelTheme.CardBorder);
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }

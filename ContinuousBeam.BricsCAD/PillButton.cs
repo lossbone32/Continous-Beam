@@ -6,20 +6,12 @@ using System.Windows.Forms;
 namespace ContinuousBeam.BricsCAD
 {
     /// <summary>
-    /// A flat, fully rounded push button in the macOS System Settings style: solid accent-blue
-    /// fill for the primary action in a section, a quiet grey fill otherwise, with a soft
-    /// hover/press shade shift and no visible border.
+    /// A flat, fully rounded push button: solid moss-green fill for the primary action in a
+    /// section, a quiet neutral fill otherwise, with a soft hover/press shade shift and no
+    /// visible border.
     /// </summary>
     internal sealed class PillButton : Button
     {
-        private static readonly Color AccentBlue = Color.FromArgb(0, 113, 227);
-        private static readonly Color AccentBlueHover = Color.FromArgb(24, 130, 234);
-        private static readonly Color AccentBluePressed = Color.FromArgb(0, 94, 189);
-        private static readonly Color NeutralFill = Color.FromArgb(242, 242, 247);
-        private static readonly Color NeutralHover = Color.FromArgb(230, 230, 235);
-        private static readonly Color NeutralPressed = Color.FromArgb(214, 214, 220);
-        private static readonly Color NeutralText = Color.FromArgb(28, 28, 30);
-
         private bool hovering;
         private bool pressed;
 
@@ -27,11 +19,16 @@ namespace ContinuousBeam.BricsCAD
 
         public PillButton()
         {
+            // Deliberately NOT Color.Transparent + SupportsTransparentBackColor: WinForms emulates
+            // that by copying the parent's pixels once, which goes stale inside a nested
+            // TableLayoutPanel cell and leaves ghosted/unfilled seams around the rounded corners.
+            // OnPaint instead fills its own opaque backdrop every time, matching the card it
+            // always sits on, so there is nothing for the OS to composite incorrectly.
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+                     ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
-            BackColor = Color.Transparent;
+            BackColor = PanelTheme.CardBackground;
             Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Regular);
             Cursor = Cursors.Hand;
             Height = 34;
@@ -47,12 +44,17 @@ namespace ContinuousBeam.BricsCAD
         {
             Graphics g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
 
+            // Opaque backdrop first, covering every pixel including the very edge - see the
+            // comment in the constructor for why this replaces a transparent BackColor.
+            using (var backdrop = new SolidBrush(PanelTheme.CardBackground))
+                g.FillRectangle(backdrop, ClientRectangle);
+
+            var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
             Color fill = Primary
-                ? (pressed ? AccentBluePressed : hovering ? AccentBlueHover : AccentBlue)
-                : (pressed ? NeutralPressed : hovering ? NeutralHover : NeutralFill);
-            Color text = Primary ? Color.White : NeutralText;
+                ? (pressed ? PanelTheme.AccentPressed : hovering ? PanelTheme.AccentHover : PanelTheme.Accent)
+                : (pressed ? PanelTheme.NeutralPressed : hovering ? PanelTheme.NeutralHover : PanelTheme.NeutralFill);
+            Color text = Primary ? Color.White : PanelTheme.PrimaryText;
 
             using GraphicsPath path = RoundedPath(bounds, Height);
             using var brush = new SolidBrush(fill);

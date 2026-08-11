@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.IO;
+using System.Reflection;
 using Teigha.DatabaseServices;
 using Teigha.Geometry;
 using ContinuousBeam.Core.Model;
@@ -16,10 +18,13 @@ namespace ContinuousBeam.BricsCAD
     /// </summary>
     internal static class BeamBlockInserter
     {
-        // Dev-machine path, per the user's request to read presets and blocks from this file.
-        // Before packaging a release this reference drawing should ship inside the .bundle and
-        // be resolved relative to the installed plug-in instead of a fixed local path.
-        private const string ReferenceDrawingPath = @"C:\00 Work\04 Lisp\Continous Beam\Beam-Support-Loads.dxf";
+        // Resolved next to this assembly's own DLL rather than a fixed path: a hardcoded
+        // dev-machine path shipped in v0.4.0-beta and threw eCantOpenFile on every machine that
+        // wasn't this one. The .csproj copies Beam-Support-Loads.dxf into every build's output
+        // folder as Content, and install.ps1 copies it into the install directory alongside the
+        // DLL, so this is always co-located with whatever DLL is actually loaded.
+        private static string ReferenceDrawingPath =>
+            Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".", "Beam-Support-Loads.dxf");
 
         // Every support/load symbol in the reference drawing's own example layout is inserted at
         // this scale (confirmed on RPB_10, Fixed Support and SF_D2 instances there - group codes
@@ -27,6 +32,13 @@ namespace ContinuousBeam.BricsCAD
         // Dummy block is not a drafting symbol - its instances in that same drawing carry no
         // scale override at all (i.e. 1:1) - so it is left unscaled.
         private const double SymbolInsertionScale = 50.0;
+
+        // DistributedLoad and TriangularLoad each carry a "Height" dynamic property that draws
+        // the load's graphic (hatch/arrow) taller as the load gets bigger, on top of "Length".
+        // Confirmed against an already-placed DistributedLoad instance: Q = 50 kN/m reads back as
+        // Height = 500 mm, i.e. 10 mm of drawn height per 1 kN/m (or kN, for TriangularLoad's
+        // QMAX) of intensity.
+        private const double LoadHeightMmPerKnPerM = 10.0;
 
         private static Database? referenceDatabase;
 
@@ -90,6 +102,10 @@ namespace ContinuousBeam.BricsCAD
                 BlockReference reference = InsertReference(database, transaction, blockDefId, position, SymbolInsertionScale);
                 SetAttribute(reference, transaction, valueTag, FormatNumber(value));
                 SetDynamicProperty(reference, "Length", lengthMm);
+                // Best-effort: confirmed present on DistributedLoad; skipped rather than failing
+                // the whole insert if TriangularLoad's equivalent parameter turns out to be named
+                // differently.
+                TrySetDynamicProperty(reference, "Height", Math.Abs(value) * LoadHeightMmPerKnPerM);
                 transaction.Commit();
             }
         }
@@ -195,9 +211,15 @@ namespace ContinuousBeam.BricsCAD
             throw new InvalidOperationException("Block has no attribute '" + tag + "'.");
         }
 
+        private static void SetDynamicProperty(BlockReference reference, string propertyName, double value)
+        {
+            if (!TrySetDynamicProperty(reference, propertyName, value))
+                throw new InvalidOperationException("Block has no dynamic property '" + propertyName + "'.");
+        }
+
         // Boxes as whatever primitive type the dynamic property already holds (int vs double):
         // assigning the wrong boxed type to DynamicBlockReferenceProperty.Value throws.
-        private static void SetDynamicProperty(BlockReference reference, string propertyName, double value)
+        private static bool TrySetDynamicProperty(BlockReference reference, string propertyName, double value)
         {
             foreach (DynamicBlockReferenceProperty property in reference.DynamicBlockReferencePropertyCollection)
             {
@@ -208,9 +230,9 @@ namespace ContinuousBeam.BricsCAD
                     float => (float)value,
                     _ => value
                 };
-                return;
+                return true;
             }
-            throw new InvalidOperationException("Block has no dynamic property '" + propertyName + "'.");
+            return false;
         }
 
         private static string FormatNumber(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);

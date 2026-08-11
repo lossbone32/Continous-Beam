@@ -43,6 +43,7 @@ $payload = @(
     'ContinuousBeam.BricsCAD.deps.json'
     'ContinuousBeam.BricsCAD.runtimeconfig.json'
     'ContinuousBeam.Core.dll'
+    'Beam-Support-Loads.dxf'
 )
 
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null

@@ -1,4 +1,4 @@
-# Continuous Beam Calculator — v0.3 **BETA**
+# Continuous Beam Calculator — v0.4.1 **BETA**
 
 Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
 
@@ -55,6 +55,14 @@ Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
 
 Re-running `CBEAMCALC` on the same beam replaces that beam's previous result blocks. Other
 beams in the drawing are left alone.
+
+### New in v0.4: CBPANEL
+
+Type `CBPANEL` for a floating window that builds the model for you instead of drafting the
+blocks by hand: pick a beam section from a built-in library (or define a custom one), add
+pinned/fixed supports, add UDL/triangular/point loads, then run the analysis — all from the
+same panel. It drives the same `CBEAMCALC` command underneath, so the results are identical
+either way.
 
 ## Uninstall
 

@@ -8,8 +8,8 @@ using ContinuousBeam.Core.Model;
 namespace ContinuousBeam.BricsCAD
 {
     /// <summary>
-    /// CBPANEL: a modeless "Beam / Support / Loads / Analysis" panel, styled after macOS System
-    /// Settings (light card sections on a soft grey background, solid rounded accent buttons).
+    /// CBPANEL: a modeless "Beam / Support / Loads / Analysis" panel in dark card sections, with
+    /// the same moss-green accent CadDiagramRenderer uses for a positive diagram ordinate.
     /// Every button either fills in one of the PendingXxxInsert holders and runs an
     /// [[CommandMethod]] via Document.SendStringToExecute (see PendingInsertRequests.cs for why),
     /// or - for Run Analysis - runs CBEAMCALC exactly as if typed at the command line.
@@ -18,11 +18,6 @@ namespace ContinuousBeam.BricsCAD
     {
         private const string LogoPath = @"C:\00 Work\04 Lisp\Continous Beam\Logo.png";
         private const string CustomSectionLabel = "Custom…";
-
-        private static readonly Color PanelBackground = Color.FromArgb(246, 246, 248);
-        private static readonly Color PrimaryText = Color.FromArgb(28, 28, 30);
-        private static readonly Color SecondaryText = Color.FromArgb(110, 110, 115);
-        private static readonly Color BorderColour = Color.FromArgb(226, 226, 230);
 
         private ComboBox sectionCombo = null!;
         private TextBox nameBox = null!;
@@ -43,7 +38,8 @@ namespace ContinuousBeam.BricsCAD
             Text = "Continuous Beam";
             FormBorderStyle = FormBorderStyle.Sizable;
             StartPosition = FormStartPosition.Manual;
-            BackColor = PanelBackground;
+            BackColor = PanelTheme.WindowBackground;
+            ForeColor = PanelTheme.PrimaryText;
             Font = new Font("Segoe UI", 9f);
             MinimumSize = new Size(420, 480);
             Size = new Size(440, 900);
@@ -67,12 +63,12 @@ namespace ContinuousBeam.BricsCAD
 
         private Control BuildHeader()
         {
-            var header = new Panel { Dock = DockStyle.Top, Height = 76, BackColor = PanelBackground };
+            var header = new Panel { Dock = DockStyle.Top, Height = 104, BackColor = PanelTheme.WindowBackground };
 
             var logoBox = new PictureBox
             {
-                Size = new Size(40, 40),
-                Location = new Point(20, 16),
+                Size = new Size(64, 64),
+                Location = new Point(20, 20),
                 SizeMode = PictureBoxSizeMode.Zoom,
             };
             try { logoBox.Image = Image.FromFile(LogoPath); }
@@ -81,24 +77,24 @@ namespace ContinuousBeam.BricsCAD
             var title = new Label
             {
                 Text = "Continuous Beam",
-                Font = new Font("Segoe UI Semibold", 13.5f),
-                ForeColor = PrimaryText,
+                Font = new Font("Segoe UI Semibold", 15f),
+                ForeColor = PanelTheme.PrimaryText,
                 AutoSize = true,
-                Location = new Point(70, 13),
+                Location = new Point(96, 28),
             };
             var subtitle = new Label
             {
                 Text = "Beam · Supports · Loads · Analysis",
-                Font = new Font("Segoe UI", 8.25f),
-                ForeColor = SecondaryText,
+                Font = new Font("Segoe UI", 8.5f),
+                ForeColor = PanelTheme.SecondaryText,
                 AutoSize = true,
-                Location = new Point(70, 39),
+                Location = new Point(96, 56),
             };
 
             header.Controls.Add(logoBox);
             header.Controls.Add(title);
             header.Controls.Add(subtitle);
-            header.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = BorderColour });
+            header.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = PanelTheme.CardBorder });
             return header;
         }
 
@@ -108,7 +104,7 @@ namespace ContinuousBeam.BricsCAD
             {
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
-                BackColor = PanelBackground,
+                BackColor = PanelTheme.WindowBackground,
                 Padding = new Padding(16, 12, 16, 24),
             };
 
@@ -385,6 +381,7 @@ namespace ContinuousBeam.BricsCAD
         {
             var card = new CardPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             grid = NewGrid();
+            grid.BackColor = PanelTheme.CardBackground;
             card.Controls.Add(grid);
             return card;
         }
@@ -397,6 +394,7 @@ namespace ContinuousBeam.BricsCAD
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = PanelTheme.WindowBackground,
             };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             return grid;
@@ -420,7 +418,8 @@ namespace ContinuousBeam.BricsCAD
         {
             Text = text,
             AutoSize = true,
-            ForeColor = PrimaryText,
+            ForeColor = PanelTheme.PrimaryText,
+            BackColor = Color.Transparent,
             Font = new Font("Segoe UI Semibold", 12f),
             Margin = new Padding(0, 0, 0, 10),
         };
@@ -429,7 +428,8 @@ namespace ContinuousBeam.BricsCAD
         {
             Text = text,
             AutoSize = true,
-            ForeColor = PrimaryText,
+            ForeColor = PanelTheme.PrimaryText,
+            BackColor = Color.Transparent,
             Font = new Font("Segoe UI Semibold", 9.5f),
             Margin = new Padding(0, 2, 0, 6),
         };
@@ -438,7 +438,8 @@ namespace ContinuousBeam.BricsCAD
         {
             Text = text,
             AutoSize = true,
-            ForeColor = SecondaryText,
+            ForeColor = PanelTheme.SecondaryText,
+            BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 8.5f),
             Margin = new Padding(0, 8, 0, 3),
             MaximumSize = new Size(380, 0),
@@ -449,6 +450,8 @@ namespace ContinuousBeam.BricsCAD
             Text = text,
             Font = new Font("Segoe UI", 9.5f),
             BorderStyle = BorderStyle.FixedSingle,
+            BackColor = PanelTheme.FieldBackground,
+            ForeColor = PanelTheme.PrimaryText,
             Anchor = AnchorStyles.Left | AnchorStyles.Right,
             Margin = new Padding(0, 0, 0, 2),
         };
@@ -458,6 +461,8 @@ namespace ContinuousBeam.BricsCAD
             DropDownStyle = ComboBoxStyle.DropDownList,
             Font = new Font("Segoe UI", 9.5f),
             FlatStyle = FlatStyle.Flat,
+            BackColor = PanelTheme.FieldBackground,
+            ForeColor = PanelTheme.PrimaryText,
             Anchor = AnchorStyles.Left | AnchorStyles.Right,
             Margin = new Padding(0, 0, 0, 2),
         };
@@ -481,7 +486,7 @@ namespace ContinuousBeam.BricsCAD
         private static Panel Divider() => new Panel
         {
             Height = 1,
-            BackColor = BorderColour,
+            BackColor = PanelTheme.CardBorder,
             Anchor = AnchorStyles.Left | AnchorStyles.Right,
             Margin = new Padding(0, 14, 0, 8),
         };

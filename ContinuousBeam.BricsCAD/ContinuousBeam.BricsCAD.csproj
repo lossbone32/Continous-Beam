@@ -22,4 +22,13 @@
   <ItemGroup>
     <ProjectReference Include="..\ContinuousBeam.Core\ContinuousBeam.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- BeamBlockInserter reads this at runtime from next to its own DLL (see ReferenceDrawingPath).
+         Copying it into every build's output here means a release build's payload always has it,
+         with no separate manual copy step to forget. -->
+    <Content Include="..\Beam-Support-Loads.dxf" Link="Beam-Support-Loads.dxf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
 </Project>
