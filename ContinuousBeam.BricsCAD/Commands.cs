@@ -48,13 +48,9 @@ namespace ContinuousBeam.BricsCAD
 
             try
             {
-                using (var transaction = document.Database.TransactionManager.StartTransaction())
-                {
-                    BeamBlockInserter.InsertBeam(document.Database, transaction, pick.Value, PendingBeamInsert.Name,
-                        PendingBeamInsert.AreaCm2, PendingBeamInsert.ModulusNmm2, PendingBeamInsert.InertiaCm4,
-                        PendingBeamInsert.SectionModulusCm3, PendingBeamInsert.LengthMm);
-                    transaction.Commit();
-                }
+                BeamBlockInserter.InsertBeam(document.Database, pick.Value, PendingBeamInsert.Name,
+                    PendingBeamInsert.AreaCm2, PendingBeamInsert.ModulusNmm2, PendingBeamInsert.InertiaCm4,
+                    PendingBeamInsert.SectionModulusCm3, PendingBeamInsert.LengthMm);
                 editor.WriteMessage("\nBeam block inserted.");
             }
             catch (System.Exception exception)
@@ -73,11 +69,7 @@ namespace ContinuousBeam.BricsCAD
 
             try
             {
-                using (var transaction = document.Database.TransactionManager.StartTransaction())
-                {
-                    BeamBlockInserter.InsertSupport(document.Database, transaction, pick.Value, PendingSupportInsert.BlockName);
-                    transaction.Commit();
-                }
+                BeamBlockInserter.InsertSupport(document.Database, pick.Value, PendingSupportInsert.BlockName);
                 editor.WriteMessage("\nSupport block inserted.");
             }
             catch (System.Exception exception)
@@ -96,12 +88,8 @@ namespace ContinuousBeam.BricsCAD
 
             try
             {
-                using (var transaction = document.Database.TransactionManager.StartTransaction())
-                {
-                    BeamBlockInserter.InsertLoad(document.Database, transaction, pick.Value,
-                        PendingLoadInsert.Kind, PendingLoadInsert.Value, PendingLoadInsert.LengthMm);
-                    transaction.Commit();
-                }
+                BeamBlockInserter.InsertLoad(document.Database, pick.Value,
+                    PendingLoadInsert.Kind, PendingLoadInsert.Value, PendingLoadInsert.LengthMm);
                 editor.WriteMessage("\nLoad block inserted.");
             }
             catch (System.Exception exception)

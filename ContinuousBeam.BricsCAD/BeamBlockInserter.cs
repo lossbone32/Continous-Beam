@@ -23,59 +23,92 @@ namespace ContinuousBeam.BricsCAD
 
         private static Database? referenceDatabase;
 
-        public static void InsertBeam(Database database, Transaction transaction, Point3d position, string name,
+        public static void InsertBeam(Database database, Point3d position, string name,
             double areaCm2, double modulusNmm2, double inertiaCm4, double sectionModulusCm3, double lengthMm)
         {
             if (lengthMm <= 0.0) throw new InvalidOperationException("Beam length must be greater than zero.");
 
-            ObjectId blockDefId = EnsureBlockDefinition(database, transaction, "Dummy");
-            BlockReference reference = InsertReference(database, transaction, blockDefId, position);
-            var section = new BeamSectionPreset(name, areaCm2, modulusNmm2, inertiaCm4, sectionModulusCm3);
-            SetAttribute(reference, transaction, "DUMMY_DEF", section.ToDummyDefinition());
-            SetDynamicProperty(reference, "Abstand", lengthMm);
+            ObjectId blockDefId = EnsureBlockDefinition(database, "Dummy");
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                BlockReference reference = InsertReference(database, transaction, blockDefId, position);
+                var section = new BeamSectionPreset(name, areaCm2, modulusNmm2, inertiaCm4, sectionModulusCm3);
+                SetAttribute(reference, transaction, "DUMMY_DEF", section.ToDummyDefinition());
+                SetDynamicProperty(reference, "Abstand", lengthMm);
+                transaction.Commit();
+            }
         }
 
-        public static void InsertSupport(Database database, Transaction transaction, Point3d position, string blockName)
+        public static void InsertSupport(Database database, Point3d position, string blockName)
         {
-            ObjectId blockDefId = EnsureBlockDefinition(database, transaction, blockName);
-            InsertReference(database, transaction, blockDefId, position);
+            ObjectId blockDefId = EnsureBlockDefinition(database, blockName);
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                InsertReference(database, transaction, blockDefId, position);
+                transaction.Commit();
+            }
         }
 
-        public static void InsertLoad(Database database, Transaction transaction, Point3d position, LoadKind kind, double value, double lengthMm)
+        public static void InsertLoad(Database database, Point3d position, LoadKind kind, double value, double lengthMm)
         {
             switch (kind)
             {
                 case LoadKind.DistributedLoad:
-                    InsertSpanLoad(database, transaction, position, "DistributedLoad", "Q", value, lengthMm);
+                    InsertSpanLoad(database, position, "DistributedLoad", "Q", value, lengthMm);
                     return;
                 case LoadKind.TriangularLoad:
-                    InsertSpanLoad(database, transaction, position, "TriangularLoad", "QMAX", value, lengthMm);
+                    InsertSpanLoad(database, position, "TriangularLoad", "QMAX", value, lengthMm);
                     return;
                 case LoadKind.PointLoad:
-                    ObjectId blockDefId = EnsureBlockDefinition(database, transaction, "SF_D2");
-                    BlockReference reference = InsertReference(database, transaction, blockDefId, position);
-                    SetAttribute(reference, transaction, "VALUE", FormatNumber(value));
+                    ObjectId blockDefId = EnsureBlockDefinition(database, "SF_D2");
+                    using (Transaction transaction = database.TransactionManager.StartTransaction())
+                    {
+                        BlockReference reference = InsertReference(database, transaction, blockDefId, position);
+                        SetAttribute(reference, transaction, "VALUE", FormatNumber(value));
+                        transaction.Commit();
+                    }
                     return;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind));
             }
         }
 
-        private static void InsertSpanLoad(Database database, Transaction transaction, Point3d position,
+        private static void InsertSpanLoad(Database database, Point3d position,
             string blockName, string valueTag, double value, double lengthMm)
         {
             if (lengthMm == 0.0) throw new InvalidOperationException("Load length must not be zero.");
-            ObjectId blockDefId = EnsureBlockDefinition(database, transaction, blockName);
-            BlockReference reference = InsertReference(database, transaction, blockDefId, position);
-            SetAttribute(reference, transaction, valueTag, FormatNumber(value));
-            SetDynamicProperty(reference, "Length", lengthMm);
+            ObjectId blockDefId = EnsureBlockDefinition(database, blockName);
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                BlockReference reference = InsertReference(database, transaction, blockDefId, position);
+                SetAttribute(reference, transaction, valueTag, FormatNumber(value));
+                SetDynamicProperty(reference, "Length", lengthMm);
+                transaction.Commit();
+            }
         }
 
-        /// <summary>Block table record for <paramref name="blockName"/>, importing it from the reference drawing on first use.</summary>
-        private static ObjectId EnsureBlockDefinition(Database database, Transaction transaction, string blockName)
+        /// <summary>
+        /// Block table record for <paramref name="blockName"/>, importing it from the reference
+        /// drawing on first use. Runs its own short transaction for the existence check, then -
+        /// only if a definition needs importing - calls Database.Insert with no transaction open
+        /// on <paramref name="database"/> at all: calling it while a transaction from this same
+        /// database is still active is what throws eSelfReference, even though source and
+        /// destination are genuinely different databases.
+        /// </summary>
+        private static ObjectId EnsureBlockDefinition(Database database, string blockName)
         {
-            var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
-            if (blockTable.Has(blockName)) return blockTable[blockName];
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+                if (blockTable.Has(blockName))
+                {
+                    ObjectId existing = blockTable[blockName];
+                    transaction.Commit();
+                    return existing;
+                }
+                transaction.Commit();
+            }
+
             return database.Insert(blockName, ReferenceDatabase(), true);
         }
 
