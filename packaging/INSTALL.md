@@ -28,6 +28,13 @@ Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
    powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1"
    ```
 
+   For example, if you extracted the zip to
+   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.3.1-beta`:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.3.1-beta\install.ps1"
+   ```
+
    You should see:
 
    ```
@@ -55,6 +62,12 @@ From an admin PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1" -Uninstall
+```
+
+For example:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.3.1-beta\install.ps1" -Uninstall
 ```
 
 That removes the registry entry and the copied files from `C:\ProgramData\ContinuousBeam`.
