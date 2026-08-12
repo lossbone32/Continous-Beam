@@ -1,4 +1,4 @@
-# Continuous Beam Calculator — v0.4.1 **BETA**
+# Continuous Beam Calculator — v0.5.0 **BETA**
 
 Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
 
@@ -29,10 +29,10 @@ Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
    ```
 
    For example, if you extracted the zip to
-   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.3.2-beta`:
+   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.0-beta`:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.3.2-beta\install.ps1"
+   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.0-beta\install.ps1"
    ```
 
    You should see:
@@ -58,11 +58,25 @@ beams in the drawing are left alone.
 
 ### New in v0.4: CBPANEL
 
-Type `CBPANEL` for a floating window that builds the model for you instead of drafting the
-blocks by hand: pick a beam section from a built-in library (or define a custom one), add
-pinned/fixed supports, add UDL/triangular/point loads, then run the analysis — all from the
-same panel. It drives the same `CBEAMCALC` command underneath, so the results are identical
-either way.
+Type `CBPANEL` for a window that builds the model for you instead of drafting the blocks by
+hand: pick a beam section from a built-in library (or define a custom one), add pinned/fixed
+supports, add UDL/triangular/point loads, then run the analysis — all from the same panel. It
+drives the same `CBEAMCALC` command underneath, so the results are identical either way.
+
+### New in v0.5
+
+- **CBPANEL now docks** to the drawing window edges like the native Properties palette,
+  instead of floating as a separate window — drag it to the left or right edge to snap it in.
+- **Triangular load orientation fix.** A triangular load flipped to read left-to-right
+  increasing (Q max at the far end) now analyses correctly — previously the flipped case could
+  compute the wrong span, or the wrong end, or fail with "A support or load lies outside the
+  beam length."
+- **Increasing/Decreasing option added to the Triangular Load section of CBPANEL** — no more
+  needing to flip the block by hand afterward in the drawing.
+- **A length ruler** is now drawn above the Deflection band on every result, with tick marks
+  and the overall span called out, so it's easy to judge how long the beam actually is before
+  reading the diagrams.
+- Fixed a text-overlap glitch in the CBPANEL header.
 
 ## Uninstall
 
@@ -75,7 +89,7 @@ powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1" -Uni
 For example:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.3.2-beta\install.ps1" -Uninstall
+powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.0-beta\install.ps1" -Uninstall
 ```
 
 That removes the registry entry and the copied files from `C:\ProgramData\ContinuousBeam`.
