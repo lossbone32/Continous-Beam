@@ -124,9 +124,17 @@ namespace ContinuousBeam.BricsCAD
                     reactionIndex++;
                 }
 
+                // A length ruler occupies the first row, ahead of Deflection/Shear/Moment, so the
+                // reader has a scale for the beam's span before interpreting any result band.
+                string rulerName = prefix + "BAND-RULER";
+                BlockTableRecord rulerBlock = CreateBlock(database, transaction, rulerName);
+                DrawRuler(rulerBlock, transaction, length, halfHeight, textHeight);
+                InsertBlockReference(database, transaction, rulerBlock,
+                    new Point3d(beamOrigin.X, beamOrigin.Y + firstDatumY, beamOrigin.Z));
+
                 for (int index = 0; index < bands.Length; index++)
                 {
-                    double datumY = firstDatumY - index * pitch;
+                    double datumY = firstDatumY - (index + 1) * pitch;
                     string name = prefix + "BAND-" + bands[index].Key;
                     BlockTableRecord bandBlock = CreateBlock(database, transaction, name);
                     DrawBand(bandBlock, transaction, bands[index], length, halfHeight, textHeight);
@@ -317,6 +325,77 @@ namespace ContinuousBeam.BricsCAD
                 DrawLine(block, transaction, new Point3d(-tickLength, Project(minimum, scale), 0.0),
                          new Point3d(-tickLength, Project(maximum, scale), 0.0), TextLayer, TextColour);
             }
+        }
+
+        /// <summary>
+        /// Draws a length scale along the beam - an axis line with evenly spaced tick marks and
+        /// a position label under each, plus the overall span called out once at the right end -
+        /// so the bands beneath it (Deflection, Shear, Moments) can be read against a sense of how
+        /// long the beam actually is. Laid out the same way as <see cref="DrawBand"/>: relative to
+        /// its own datum line at local y = 0, the base point this block is inserted at.
+        /// </summary>
+        private static void DrawRuler(BlockTableRecord block, Transaction transaction,
+                                      double length, double halfHeight, double textHeight)
+        {
+            DrawLine(block, transaction, new Point3d(0.0, 0.0, 0.0),
+                     new Point3d(length, 0.0, 0.0), AxisLayer, null);
+
+            DrawAttribute(block, transaction, "TITLE", new Point3d(length * 0.02, halfHeight, 0.0),
+                         "Beam Length", textHeight, TextHorizontalMode.TextLeft, TextVerticalMode.TextBase, TextLayer, TextColour);
+
+            double interval = ChooseRulerInterval(length);
+            double tickHeight = halfHeight * 0.35;
+            int tickIndex = 0;
+            for (double x = 0.0; x < length - Epsilon; x += interval)
+            {
+                // Skip x = 0: the left support/origin tick would otherwise sit on top of the
+                // beam's own start and add nothing a reaction label doesn't already show.
+                if (x > Epsilon)
+                {
+                    DrawLine(block, transaction, new Point3d(x, 0.0, 0.0), new Point3d(x, -tickHeight, 0.0), AxisLayer, null);
+                    DrawAttribute(block, transaction, "TICK" + tickIndex, new Point3d(x, -tickHeight - textHeight * 0.3, 0.0),
+                                 FormatLengthMeters(x), textHeight * 0.75,
+                                 TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, TextLayer, TextColour);
+                    tickIndex++;
+                }
+            }
+
+            // The far (right) end always gets its own tick and label - interval-based ticks
+            // above land here only when the length happens to be an exact multiple of it.
+            DrawLine(block, transaction, new Point3d(length, 0.0, 0.0), new Point3d(length, -tickHeight, 0.0), AxisLayer, null);
+            DrawAttribute(block, transaction, "TICKEND", new Point3d(length, -tickHeight - textHeight * 0.3, 0.0),
+                         FormatLengthMeters(length), textHeight * 0.75,
+                         TextHorizontalMode.TextRight, TextVerticalMode.TextTop, TextLayer, TextColour);
+
+            DrawAttribute(block, transaction, "TOTALLENGTH", new Point3d(length, halfHeight, 0.0),
+                         "L = " + FormatLengthMeters(length), textHeight,
+                         TextHorizontalMode.TextRight, TextVerticalMode.TextBase, TextLayer, TextColour);
+        }
+
+        /// <summary>
+        /// Picks a round tick spacing (1/2/5 x a power of ten, in millimetres) that lands roughly
+        /// 8-12 ticks along the span, the same "nice numbers" rule a graph axis uses, so a 4 m and
+        /// a 40 m beam both get a readable ruler instead of one with far too many or too few ticks.
+        /// </summary>
+        private static double ChooseRulerInterval(double length)
+        {
+            if (length <= Epsilon) return 1.0;
+            double target = length / 10.0;
+            double magnitude = Math.Pow(10.0, Math.Floor(Math.Log10(target)));
+            foreach (double step in new[] { 1.0, 2.0, 5.0, 10.0 })
+            {
+                double candidate = step * magnitude;
+                if (length / candidate <= 12.0) return candidate;
+            }
+            return 10.0 * magnitude;
+        }
+
+        /// <summary>Formats a millimetre position along the beam as metres, e.g. "3.50 m".</summary>
+        private static string FormatLengthMeters(double mm)
+        {
+            double metres = mm / 1000.0;
+            string format = Math.Abs(metres) >= 100.0 ? "0.#" : "0.##";
+            return metres.ToString(format, CultureInfo.InvariantCulture) + " m";
         }
 
         /// <summary>Positive ordinates plot below the datum (local y = 0), matching the Beam 4 convention.</summary>

@@ -67,7 +67,7 @@ namespace ContinuousBeam.BricsCAD
                 Font = new Font("Segoe UI Semibold", 15f),
                 ForeColor = PanelTheme.PrimaryText,
                 AutoSize = true,
-                Location = new Point(96, 28),
+                Location = new Point(96, 20),
             };
             var subtitle = new Label
             {
@@ -75,7 +75,10 @@ namespace ContinuousBeam.BricsCAD
                 Font = new Font("Segoe UI", 8.5f),
                 ForeColor = PanelTheme.SecondaryText,
                 AutoSize = true,
-                Location = new Point(96, 56),
+                // Placed below the title by its own measured height rather than a fixed pixel
+                // offset: a hardcoded 28px gap was shorter than the 15pt title's actual line
+                // height, so the subtitle's top clipped into the title's descenders.
+                Location = new Point(96, title.Location.Y + title.PreferredSize.Height + 4),
             };
 
             header.Controls.Add(logoBox);
