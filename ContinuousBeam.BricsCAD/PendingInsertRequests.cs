@@ -35,5 +35,6 @@ namespace ContinuousBeam.BricsCAD
         public static LoadKind Kind;
         public static double Value;    // kN/m for DistributedLoad/TriangularLoad, kN for PointLoad
         public static double LengthMm; // ignored for PointLoad
+        public static bool Increasing; // TriangularLoad only: true = QMAX at the far end, false (default) = QMAX at the insertion point
     }
 }

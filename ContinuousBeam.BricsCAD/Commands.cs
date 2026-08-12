@@ -12,8 +12,6 @@ namespace ContinuousBeam.BricsCAD
 {
     public sealed class Commands : IExtensionApplication
     {
-        private static CbPanelForm? panel;
-
         public void Initialize()
         {
             // Kept silent: a CAD plug-in should not interrupt drawing startup.
@@ -27,15 +25,7 @@ namespace ContinuousBeam.BricsCAD
         [CommandMethod("CBPANEL")]
         public static void ShowPanel()
         {
-            if (panel == null || panel.IsDisposed)
-            {
-                panel = new CbPanelForm();
-                panel.Show();
-            }
-            else
-            {
-                panel.Activate();
-            }
+            CbPanelHost.Show();
         }
 
         [CommandMethod("CBINSERTBEAM")]
@@ -89,7 +79,7 @@ namespace ContinuousBeam.BricsCAD
             try
             {
                 BeamBlockInserter.InsertLoad(document.Database, pick.Value,
-                    PendingLoadInsert.Kind, PendingLoadInsert.Value, PendingLoadInsert.LengthMm);
+                    PendingLoadInsert.Kind, PendingLoadInsert.Value, PendingLoadInsert.LengthMm, PendingLoadInsert.Increasing);
                 editor.WriteMessage("\nLoad block inserted.");
             }
             catch (System.Exception exception)

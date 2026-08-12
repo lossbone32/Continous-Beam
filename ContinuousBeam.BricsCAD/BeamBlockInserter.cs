@@ -68,15 +68,15 @@ namespace ContinuousBeam.BricsCAD
             }
         }
 
-        public static void InsertLoad(Database database, Point3d position, LoadKind kind, double value, double lengthMm)
+        public static void InsertLoad(Database database, Point3d position, LoadKind kind, double value, double lengthMm, bool increasing = false)
         {
             switch (kind)
             {
                 case LoadKind.DistributedLoad:
-                    InsertSpanLoad(database, position, "DistributedLoad", "Q", value, lengthMm);
+                    InsertSpanLoad(database, position, "DistributedLoad", "Q", value, lengthMm, increasing: false);
                     return;
                 case LoadKind.TriangularLoad:
-                    InsertSpanLoad(database, position, "TriangularLoad", "QMAX", value, lengthMm);
+                    InsertSpanLoad(database, position, "TriangularLoad", "QMAX", value, lengthMm, increasing);
                     return;
                 case LoadKind.PointLoad:
                     ObjectId blockDefId = EnsureBlockDefinition(database, "SF_D2");
@@ -93,19 +93,34 @@ namespace ContinuousBeam.BricsCAD
         }
 
         private static void InsertSpanLoad(Database database, Point3d position,
-            string blockName, string valueTag, double value, double lengthMm)
+            string blockName, string valueTag, double value, double lengthMm, bool increasing)
         {
             if (lengthMm == 0.0) throw new InvalidOperationException("Load length must not be zero.");
             ObjectId blockDefId = EnsureBlockDefinition(database, blockName);
+            // TriangularLoad's Flip parameter mirrors the block's footprint to the other side of
+            // its insertion point rather than just relabeling which end is tall (see
+            // BeamBlockReader), so an "increasing" insert is placed lengthMm to the right of the
+            // picked point: the flipped block then mirrors back onto the picked point, keeping it
+            // the left/start edge for both orientations - matching how a "decreasing" load already
+            // behaves and how DistributedLoad always behaves.
+            Point3d insertionPoint = increasing
+                ? new Point3d(position.X + lengthMm, position.Y, position.Z)
+                : position;
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                BlockReference reference = InsertReference(database, transaction, blockDefId, position, SymbolInsertionScale);
+                BlockReference reference = InsertReference(database, transaction, blockDefId, insertionPoint, SymbolInsertionScale);
                 SetAttribute(reference, transaction, valueTag, FormatNumber(value));
                 SetDynamicProperty(reference, "Length", lengthMm);
                 // Best-effort: confirmed present on DistributedLoad; skipped rather than failing
                 // the whole insert if TriangularLoad's equivalent parameter turns out to be named
                 // differently.
                 TrySetDynamicProperty(reference, "Height", Math.Abs(value) * LoadHeightMmPerKnPerM);
+                // Best-effort: only TriangularLoad has a "Flip state" parameter, matching what
+                // BeamBlockReader reads back to decide which end of the triangle carries QMAX.
+                // DistributedLoad has no such property since a uniform load has no orientation.
+                // The parameter's DXF-defined state labels ("decreasing"/"increasing") are display
+                // text only - the runtime Value is the state index (0 or 1) boxed as Int16.
+                TrySetDynamicFlipState(reference, "Flip state", increasing);
                 transaction.Commit();
             }
         }
@@ -229,6 +244,26 @@ namespace ContinuousBeam.BricsCAD
                     int => (int)Math.Round(value),
                     float => (float)value,
                     _ => value
+                };
+                return true;
+            }
+            return false;
+        }
+
+        // Flip parameters expose their state as a numeric index, not the DXF state-label strings
+        // ("decreasing"/"increasing") shown in the properties palette - assigning a string here
+        // throws "Unable to cast object of type 'System.String' to type 'System.Int16'".
+        private static bool TrySetDynamicFlipState(BlockReference reference, string propertyName, bool secondState)
+        {
+            foreach (DynamicBlockReferenceProperty property in reference.DynamicBlockReferencePropertyCollection)
+            {
+                if (!property.PropertyName.Equals(propertyName, StringComparison.OrdinalIgnoreCase)) continue;
+                property.Value = property.Value switch
+                {
+                    int => secondState ? 1 : 0,
+                    bool => secondState,
+                    string => secondState ? "increasing" : "decreasing",
+                    _ => (short)(secondState ? 1 : 0)
                 };
                 return true;
             }

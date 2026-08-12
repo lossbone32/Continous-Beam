@@ -8,13 +8,15 @@ using ContinuousBeam.Core.Model;
 namespace ContinuousBeam.BricsCAD
 {
     /// <summary>
-    /// CBPANEL: a modeless "Beam / Support / Loads / Analysis" panel in dark card sections, with
-    /// the same moss-green accent CadDiagramRenderer uses for a positive diagram ordinate.
+    /// CBPANEL: a "Beam / Support / Loads / Analysis" panel in dark card sections, with the same
+    /// moss-green accent CadDiagramRenderer uses for a positive diagram ordinate. Hosted inside a
+    /// Bricscad.Windows.PaletteSet (see CbPanelHost) so it docks to the drawing window edges like
+    /// the native Properties palette, rather than floating as an independent top-level window.
     /// Every button either fills in one of the PendingXxxInsert holders and runs an
     /// [[CommandMethod]] via Document.SendStringToExecute (see PendingInsertRequests.cs for why),
     /// or - for Run Analysis - runs CBEAMCALC exactly as if typed at the command line.
     /// </summary>
-    internal sealed class CbPanelForm : Form
+    internal sealed class CbPanelControl : UserControl
     {
         private const string LogoPath = @"C:\00 Work\04 Lisp\Continous Beam\Logo.png";
         private const string CustomSectionLabel = "Custom…";
@@ -31,31 +33,16 @@ namespace ContinuousBeam.BricsCAD
         private TextBox udlLengthBox = null!;
         private TextBox triQMaxBox = null!;
         private TextBox triLengthBox = null!;
+        private ComboBox triOrientationCombo = null!;
         private TextBox pointValueBox = null!;
 
-        public CbPanelForm()
+        public CbPanelControl()
         {
-            Text = "Continuous Beam";
-            FormBorderStyle = FormBorderStyle.Sizable;
-            StartPosition = FormStartPosition.Manual;
+            Dock = DockStyle.Fill;
             BackColor = PanelTheme.WindowBackground;
             ForeColor = PanelTheme.PrimaryText;
             Font = new Font("Segoe UI", 9f);
             MinimumSize = new Size(420, 480);
-            Size = new Size(440, 900);
-
-            Rectangle workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Location = new Point(Math.Max(workingArea.Left, workingArea.Right - Width - 24), workingArea.Top + 40);
-
-            try
-            {
-                using var logo = new Bitmap(LogoPath);
-                Icon = Icon.FromHandle(logo.GetHicon());
-            }
-            catch
-            {
-                // Logo is cosmetic only; a missing/unreadable file must not block the panel.
-            }
 
             Controls.Add(BuildBody());
             Controls.Add(BuildHeader());
@@ -258,6 +245,12 @@ namespace ContinuousBeam.BricsCAD
             AddRow(grid, FieldLabel("Length (mm)"));
             triLengthBox = FieldTextBox("3000");
             AddRow(grid, triLengthBox);
+            AddRow(grid, FieldLabel("Orientation"));
+            triOrientationCombo = FieldComboBox();
+            triOrientationCombo.Items.Add("Decreasing (Q max at insertion point)");
+            triOrientationCombo.Items.Add("Increasing (Q max at far end)");
+            triOrientationCombo.SelectedIndex = 0;
+            AddRow(grid, triOrientationCombo);
             var triButton = NewPrimaryButton("Insert Triangular Load");
             triButton.Click += OnInsertTriangularClick;
             AddRow(grid, triButton);
@@ -292,6 +285,7 @@ namespace ContinuousBeam.BricsCAD
             PendingLoadInsert.Kind = LoadKind.TriangularLoad;
             PendingLoadInsert.Value = q;
             PendingLoadInsert.LengthMm = length;
+            PendingLoadInsert.Increasing = triOrientationCombo.SelectedIndex == 1;
             RunCommand("CBINSERTLOAD");
         }
 

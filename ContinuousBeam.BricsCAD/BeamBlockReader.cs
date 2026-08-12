@@ -73,10 +73,25 @@ namespace ContinuousBeam.BricsCAD
                 {
                     double length = RequiredDynamicNumber(block, "Length");
                     double qMaximum = RequiredNumber(Attribute(block, transaction, "QMAX"), "TriangularLoad QMAX") / 1000.0;
-                    if (length >= 0.0)
-                        distributedLoads.Add(new LinearDistributedLoad(block.Position.X, block.Position.X + length, qMaximum, 0.0));
-                    else
-                        distributedLoads.Add(new LinearDistributedLoad(block.Position.X + length, block.Position.X, 0.0, qMaximum));
+                    // The block's Flip parameter mirrors its geometry about a vertical line through
+                    // the insertion point itself (confirmed against the block definition), so
+                    // flipping does not just relabel which end is tall - it also reflects the whole
+                    // footprint to the other side of block.Position. "Flip state" is read as the
+                    // authoritative signal for both: when present, it decides the mirrored sign
+                    // outright rather than trusting whatever "Length" currently reports, because
+                    // setting the Flip property does not reliably renegate "Length" the way dragging
+                    // the grip does. A block instance predating that property falls back to the
+                    // Length-sign heuristic used for the mirrored DistributedLoad case above.
+                    bool? flipSecondState = DynamicFlipIsSecondState(block, "Flip state");
+                    bool increasing = flipSecondState ?? (length < 0.0);
+                    double signedLength = flipSecondState.HasValue
+                        ? (flipSecondState.Value ? -Math.Abs(length) : Math.Abs(length))
+                        : length;
+                    double start = Math.Min(block.Position.X, block.Position.X + signedLength);
+                    double end = Math.Max(block.Position.X, block.Position.X + signedLength);
+                    distributedLoads.Add(increasing
+                        ? new LinearDistributedLoad(start, end, 0.0, qMaximum)
+                        : new LinearDistributedLoad(start, end, qMaximum, 0.0));
                 }
             }
 
@@ -140,6 +155,26 @@ namespace ContinuousBeam.BricsCAD
                     return value.ToDouble(CultureInfo.InvariantCulture);
             }
             throw new InvalidOperationException("Block '" + block.Name + "' has no numeric dynamic property '" + propertyName + "'.");
+        }
+
+        // Flip parameters expose their state as a numeric index (typically Int16) at runtime, not
+        // the DXF state-label strings ("decreasing"/"increasing") shown in the properties palette,
+        // but fall back to a literal string comparison in case a given block or BricsCAD version
+        // does expose one.
+        private static bool? DynamicFlipIsSecondState(BlockReference block, string propertyName)
+        {
+            foreach (DynamicBlockReferenceProperty property in block.DynamicBlockReferencePropertyCollection)
+            {
+                if (!property.PropertyName.Equals(propertyName, StringComparison.OrdinalIgnoreCase)) continue;
+                return property.Value switch
+                {
+                    string s => s.Equals("increasing", StringComparison.OrdinalIgnoreCase),
+                    bool b => b,
+                    IConvertible c => c.ToInt32(CultureInfo.InvariantCulture) != 0,
+                    _ => null
+                };
+            }
+            return null;
         }
 
         private static double ReadEiKnMm2(string definition)

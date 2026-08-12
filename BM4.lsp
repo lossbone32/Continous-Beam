@@ -324,7 +324,7 @@
                 fixLeftActive fixLeftMode fixRightActive fixRightMode
                 minX maxX x xs xe q qmax insX
                 path f sortedSups
-                ptx ptv ptLoadList pl xscaleVal xEndCalc
+                ptx ptv ptLoadList pl xscaleVal xEndCalc flipState isIncreasing flipKnown signedLen
                 beamName fname sxv ldv
                 supStrs tloadStrs ploadStrs jsonStr folderPath baseName )
 
@@ -412,19 +412,36 @@
            (setq qmax (dsn-attval en ed "QMAX"))
            (setq qmax (if qmax (atof qmax) 0.0))
            (setq lenParam (dsn-dynprop en "Length"))
-           (if (and lenParam (numberp lenParam))
-             (setq xEndCalc (+ insX lenParam))
+           (if (not (and lenParam (numberp lenParam)))
              (progn
                (prompt "\nWARNING: TriangularLoad has no 'Length' dynamic property - using fallback estimate.")
                (setq xscaleVal (if (assoc 41 ed) (cdr (assoc 41 ed)) 1.0))
-               (setq xEndCalc (+ insX (* xscaleVal *TRI-LOAD-BASE-WIDTH*)))
+               (setq lenParam (* xscaleVal *TRI-LOAD-BASE-WIDTH*))
              )
            )
+           ;; The block's Flip parameter mirrors its geometry about a vertical line through
+           ;; the insertion point itself, not just which end is tall, so "Flip state" (when
+           ;; present) decides the signed length outright rather than trusting whatever
+           ;; "Length" reports - toggling Flip does not reliably renegate "Length" the way
+           ;; dragging the grip does. Its runtime value is normally a number (the state
+           ;; index, 0 or 1), not the DXF state-label strings ("decreasing"/"increasing")
+           ;; shown in the properties palette, but a literal string is also accepted in case
+           ;; a given block/BricsCAD version returns one. A block instance predating the
+           ;; property falls back to the Length-sign heuristic.
+           (setq flipState (dsn-dynprop en "Flip state"))
+           (setq flipKnown T)
+           (cond
+             ((= (type flipState) 'STR) (setq isIncreasing (= (strcase flipState) "INCREASING")))
+             ((numberp flipState) (setq isIncreasing (/= flipState 0)))
+             (T (setq flipKnown nil) (setq isIncreasing (< lenParam 0.0)))
+           )
+           (setq signedLen (if flipKnown (if isIncreasing (- (abs lenParam)) (abs lenParam)) lenParam))
+           (setq xEndCalc (+ insX signedLen))
            (setq xs (min insX xEndCalc))
            (setq xe (max insX xEndCalc))
-           (if (<= insX xEndCalc)
-             (setq loadList (cons (list "TRI" xs xe qmax 0.0) loadList))
+           (if isIncreasing
              (setq loadList (cons (list "TRI" xs xe 0.0 qmax) loadList))
+             (setq loadList (cons (list "TRI" xs xe qmax 0.0) loadList))
            )
           )
 
