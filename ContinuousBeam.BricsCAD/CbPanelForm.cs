@@ -26,7 +26,9 @@ namespace ContinuousBeam.BricsCAD
         private TextBox areaBox = null!;
         private TextBox modulusBox = null!;
         private TextBox inertiaBox = null!;
+        private TextBox eiBox = null!;
         private TextBox sectionModulusBox = null!;
+        private TextBox shearModulusBox = null!;
         private TextBox beamLengthBox = null!;
 
         private TextBox udlQBox = null!;
@@ -138,9 +140,17 @@ namespace ContinuousBeam.BricsCAD
             inertiaBox = FieldTextBox();
             AddRow(grid, inertiaBox);
 
+            AddRow(grid, FieldLabel("Rigidity EI (×10⁹ N·mm²) — optional, overrides E & I when set"));
+            eiBox = FieldTextBox();
+            AddRow(grid, eiBox);
+
             AddRow(grid, FieldLabel("Section modulus W (cm³)"));
             sectionModulusBox = FieldTextBox();
             AddRow(grid, sectionModulusBox);
+
+            AddRow(grid, FieldLabel("Shear modulus G (N/mm²) — optional, for a future shear-deformation (Timoshenko) upgrade; not used by the current calculation"));
+            shearModulusBox = FieldTextBox();
+            AddRow(grid, shearModulusBox);
 
             AddRow(grid, FieldLabel("Beam length (mm)"));
             beamLengthBox = FieldTextBox("6000");
@@ -169,15 +179,26 @@ namespace ContinuousBeam.BricsCAD
                 nameBox.Text = preset.Name;
                 nameBox.Enabled = false;
                 areaBox.Text = FormatNumber(preset.AreaCm2);
-                modulusBox.Text = FormatNumber(preset.ModulusNmm2);
-                inertiaBox.Text = FormatNumber(preset.InertiaCm4);
                 sectionModulusBox.Text = FormatNumber(preset.SectionModulusCm3);
+                if (preset.EiNmm2.HasValue)
+                {
+                    eiBox.Text = FormatNumber(preset.EiNmm2.Value / 1_000_000_000.0);
+                    modulusBox.Text = string.Empty;
+                    inertiaBox.Text = string.Empty;
+                }
+                else
+                {
+                    eiBox.Text = string.Empty;
+                    modulusBox.Text = FormatNumber(preset.ModulusNmm2);
+                    inertiaBox.Text = FormatNumber(preset.InertiaCm4);
+                }
             }
             else
             {
                 nameBox.Text = "Custom";
                 nameBox.Enabled = true;
                 areaBox.Text = string.Empty;
+                eiBox.Text = string.Empty;
                 modulusBox.Text = string.Empty;
                 inertiaBox.Text = string.Empty;
                 sectionModulusBox.Text = string.Empty;
@@ -187,17 +208,39 @@ namespace ContinuousBeam.BricsCAD
         private void OnInsertBeamClick(object? sender, EventArgs e)
         {
             if (!TryParsePositive(areaBox.Text, "Area A", out double area)) return;
-            if (!TryParsePositive(modulusBox.Text, "Modulus E", out double modulus)) return;
-            if (!TryParsePositive(inertiaBox.Text, "Inertia I", out double inertia)) return;
+
+            bool hasEi = !string.IsNullOrWhiteSpace(eiBox.Text);
+            double modulus = 0.0, inertia = 0.0;
+            double? eiNmm2 = null;
+            if (hasEi)
+            {
+                if (!TryParsePositive(eiBox.Text, "Rigidity EI", out double eiTimesE9)) return;
+                eiNmm2 = eiTimesE9 * 1_000_000_000.0;
+            }
+            else
+            {
+                if (!TryParsePositive(modulusBox.Text, "Modulus E", out modulus)) return;
+                if (!TryParsePositive(inertiaBox.Text, "Inertia I", out inertia)) return;
+            }
+
             if (!TryParsePositive(sectionModulusBox.Text, "Section modulus W", out double sectionModulus)) return;
             if (!TryParsePositive(beamLengthBox.Text, "Beam length", out double length)) return;
+
+            double? shearModulus = null;
+            if (!string.IsNullOrWhiteSpace(shearModulusBox.Text))
+            {
+                if (!TryParsePositive(shearModulusBox.Text, "Shear modulus G", out double g)) return;
+                shearModulus = g;
+            }
 
             PendingBeamInsert.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "Custom" : nameBox.Text.Trim();
             PendingBeamInsert.AreaCm2 = area;
             PendingBeamInsert.ModulusNmm2 = modulus;
             PendingBeamInsert.InertiaCm4 = inertia;
+            PendingBeamInsert.EiNmm2 = eiNmm2;
             PendingBeamInsert.SectionModulusCm3 = sectionModulus;
             PendingBeamInsert.LengthMm = length;
+            PendingBeamInsert.ShearModulusGNmm2 = shearModulus;
             RunCommand("CBINSERTBEAM");
         }
 

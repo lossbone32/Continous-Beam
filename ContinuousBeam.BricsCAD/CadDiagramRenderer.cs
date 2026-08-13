@@ -345,19 +345,23 @@ namespace ContinuousBeam.BricsCAD
 
             double interval = ChooseRulerInterval(length);
             double tickHeight = halfHeight * 0.35;
+
+            // The left (origin) end always gets its own tick and label, left-aligned like
+            // TICKEND is right-aligned at the far end, so the ruler reads as a complete scale
+            // rather than starting mid-air.
+            DrawLine(block, transaction, new Point3d(0.0, 0.0, 0.0), new Point3d(0.0, -tickHeight, 0.0), AxisLayer, null);
+            DrawAttribute(block, transaction, "TICKSTART", new Point3d(0.0, -tickHeight - textHeight * 0.3, 0.0),
+                         FormatLengthMeters(0.0), textHeight * 0.75,
+                         TextHorizontalMode.TextLeft, TextVerticalMode.TextTop, TextLayer, TextColour);
+
             int tickIndex = 0;
-            for (double x = 0.0; x < length - Epsilon; x += interval)
+            for (double x = interval; x < length - Epsilon; x += interval)
             {
-                // Skip x = 0: the left support/origin tick would otherwise sit on top of the
-                // beam's own start and add nothing a reaction label doesn't already show.
-                if (x > Epsilon)
-                {
-                    DrawLine(block, transaction, new Point3d(x, 0.0, 0.0), new Point3d(x, -tickHeight, 0.0), AxisLayer, null);
-                    DrawAttribute(block, transaction, "TICK" + tickIndex, new Point3d(x, -tickHeight - textHeight * 0.3, 0.0),
-                                 FormatLengthMeters(x), textHeight * 0.75,
-                                 TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, TextLayer, TextColour);
-                    tickIndex++;
-                }
+                DrawLine(block, transaction, new Point3d(x, 0.0, 0.0), new Point3d(x, -tickHeight, 0.0), AxisLayer, null);
+                DrawAttribute(block, transaction, "TICK" + tickIndex, new Point3d(x, -tickHeight - textHeight * 0.3, 0.0),
+                             FormatLengthMeters(x), textHeight * 0.75,
+                             TextHorizontalMode.TextCenter, TextVerticalMode.TextTop, TextLayer, TextColour);
+                tickIndex++;
             }
 
             // The far (right) end always gets its own tick and label - interval-based ticks

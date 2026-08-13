@@ -18,7 +18,27 @@ namespace ContinuousBeam.Core.Model
             ModulusNmm2 = modulusNmm2;
             InertiaCm4 = inertiaCm4;
             SectionModulusCm3 = sectionModulusCm3;
+            EiNmm2 = null;
         }
+
+        private BeamSectionPreset(string name, double areaCm2, double eiNmm2, double sectionModulusCm3)
+        {
+            Name = name;
+            AreaCm2 = areaCm2;
+            ModulusNmm2 = 0d;
+            InertiaCm4 = 0d;
+            SectionModulusCm3 = sectionModulusCm3;
+            EiNmm2 = eiNmm2;
+        }
+
+        /// <summary>
+        /// A section whose manufacturer catalogue publishes rigidity EI directly (e.g. LVL/engineered-timber
+        /// datasheets) rather than a separate E and I. <see cref="ToDummyDefinition"/> then writes an
+        /// "EI=" key instead of "PE=/PI=", which <c>BeamBlockReader.ReadEiKnMm2</c> already prefers over
+        /// PE/PI when present.
+        /// </summary>
+        public static BeamSectionPreset FromEi(string name, double areaCm2, double eiNmm2, double sectionModulusCm3) =>
+            new BeamSectionPreset(name, areaCm2, eiNmm2, sectionModulusCm3);
 
         public string Name { get; }
         public double AreaCm2 { get; }
@@ -26,11 +46,18 @@ namespace ContinuousBeam.Core.Model
         public double InertiaCm4 { get; }
         public double SectionModulusCm3 { get; }
 
-        /// <summary>The DUMMY_DEF attribute text a Dummy block expects, e.g. "GT24 SINGLE\PA=96 cm2\PE=10000 N/mm2\PI=8000 cm4\PW=667 cm3".</summary>
+        /// <summary>Rigidity E·I in N·mm², when this section was built with <see cref="FromEi"/> instead of separate E and I.</summary>
+        public double? EiNmm2 { get; }
+
+        /// <summary>
+        /// The DUMMY_DEF attribute text a Dummy block expects, e.g. "GT24 SINGLE\PA=96 cm2\PE=10000 N/mm2\PI=8000 cm4\PW=667 cm3",
+        /// or - for an EI-direct section - "95 X 65 LVL (Truform)\PA=61.75 cm2\EI=48.2 \PW=97.77 cm3" (EI in kN.m²).
+        /// </summary>
         public string ToDummyDefinition() =>
             Name + "\\PA=" + FormatNumber(AreaCm2) + " cm2" +
-            "\\PE=" + FormatNumber(ModulusNmm2) + " N/mm2" +
-            "\\PI=" + FormatNumber(InertiaCm4) + " cm4" +
+            (EiNmm2.HasValue
+                ? "\\EI=" + FormatNumber(EiNmm2.Value / 1_000_000_000.0)
+                : "\\PE=" + FormatNumber(ModulusNmm2) + " N/mm2\\PI=" + FormatNumber(InertiaCm4) + " cm4") +
             "\\PW=" + FormatNumber(SectionModulusCm3) + " cm3";
 
         public override string ToString() => Name;
@@ -41,7 +68,11 @@ namespace ContinuousBeam.Core.Model
     /// <summary>
     /// Beam/waler section presets read from the "Dummy" block's property lookup table in
     /// Beam-Support-Loads.dxf (PERIstatics catalogue: GT24 formwork beams, PFC channels,
-    /// UB/UC universal sections, LVL timber, ALPHAKIT, waler and rail sections).
+    /// UB/UC universal sections, LVL timber, ALPHAKIT, waler and rail sections), plus a
+    /// "(Truform)" EI-direct duplicate of the "95 X 47", "95 X 65", "130 X 77" and "150 X 77"
+    /// LVL sections, sourced from the Truform section properties datasheet which publishes
+    /// rigidity EI directly rather than a separate E and I. These sit alongside - not in place
+    /// of - the plain E&amp;I entries of the same nominal size, which are left untouched.
     /// </summary>
     public static class BeamPresetLibrary
     {
@@ -53,12 +84,14 @@ namespace ContinuousBeam.Core.Model
             new BeamSectionPreset("130 X 36 LVL", 45.8d, 10700d, 660d, 101.4d),
             new BeamSectionPreset("130 X 45 LVL", 58.5d, 10700d, 820d, 126.8d),
             new BeamSectionPreset("130 X 63 LVL", 81.9d, 10700d, 1150d, 177.5d),
+            BeamSectionPreset.FromEi("130 X 77 LVL (Truform)", 100.1d, 146.9e9, 216.88d),
             new BeamSectionPreset("150 PFC", 22.5d, 200000d, 834d, 111d),
             new BeamSectionPreset("150 X 36 LVL", 54d, 10700d, 1010d, 135d),
             new BeamSectionPreset("150 X 45 LVL", 67.5d, 10700d, 1270d, 168.8d),
             new BeamSectionPreset("150 X 63 LVL", 94.5d, 10700d, 1770d, 236.3d),
             new BeamSectionPreset("150 X 75 LVL", 112.5d, 10700d, 2110d, 281.3d),
             new BeamSectionPreset("150 X 77 LVL", 115.5d, 12658d, 2165.63d, 288.75d),
+            BeamSectionPreset.FromEi("150 X 77 LVL (Truform)", 115.5d, 225.7e9, 288.75d),
             new BeamSectionPreset("150UB 14.0", 17.8d, 200000d, 666d, 88.8d),
             new BeamSectionPreset("150UB 18.0", 23d, 200000d, 905d, 117d),
             new BeamSectionPreset("150UC 23.4", 29.8d, 200000d, 1260d, 166d),
@@ -117,8 +150,10 @@ namespace ContinuousBeam.Core.Model
             new BeamSectionPreset("75 PFC", 7.54d, 200000d, 68.3d, 18.2d),
             new BeamSectionPreset("95 X 36 LVL", 34.2d, 10700d, 260d, 54.2d),
             new BeamSectionPreset("95 X 45 LVL", 42.75d, 10700d, 320d, 67.7d),
+            BeamSectionPreset.FromEi("95 X 47 LVL (Truform)", 44.65d, 34.4e9, 70.7d),
             new BeamSectionPreset("95 X 63 LVL", 59.85d, 10700d, 450d, 94.8d),
             new BeamSectionPreset("95 X 65 LVL", 61.75d, 12658d, 464.41d, 97.77d),
+            BeamSectionPreset.FromEi("95 X 65 LVL (Truform)", 61.75d, 48.2e9, 97.77d),
             new BeamSectionPreset("ALPHAKIT 14.375", 1d, 210000d, 405835d, 1d),
             new BeamSectionPreset("ALPHAKIT 15.250", 1d, 210000d, 434191d, 1d),
             new BeamSectionPreset("ALPHAKIT 16.250", 1d, 210000d, 448.028d, 1d),

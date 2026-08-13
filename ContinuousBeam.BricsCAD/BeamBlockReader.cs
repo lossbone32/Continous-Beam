@@ -106,7 +106,8 @@ namespace ContinuousBeam.BricsCAD
             var model = new BeamModel
             {
                 LengthMm = beamLength,
-                EiKnMm2 = ReadEiKnMm2(dummyDefinition)
+                EiKnMm2 = ReadEiKnMm2(dummyDefinition),
+                ShearModulusGNmm2 = NumberAfterKey(dummyDefinition, "PG")
             };
 
             foreach (Support support in supports)
@@ -201,6 +202,10 @@ namespace ContinuousBeam.BricsCAD
             int index = text.IndexOf(key + "=", StringComparison.OrdinalIgnoreCase);
             if (index < 0) return null;
             index += key.Length + 1;
+            // Tolerates "EI= 48.2" as well as "EI=48.2": a hand-typed or hand-edited attribute
+            // (via BricsCAD's attribute editor) commonly has a space after the "=" even though
+            // nothing this project writes programmatically ever does.
+            while (index < text.Length && (text[index] == ' ' || text[index] == '\t')) index++;
             int end = index;
             while (end < text.Length && "+-0123456789.eE".IndexOf(text[end]) >= 0) end++;
             return double.TryParse(text.Substring(index, end - index), NumberStyles.Float, CultureInfo.InvariantCulture, out double value)

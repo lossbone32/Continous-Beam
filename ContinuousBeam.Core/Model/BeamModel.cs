@@ -11,6 +11,14 @@ namespace ContinuousBeam.Core.Model
     {
         public double LengthMm { get; set; }
         public double EiKnMm2 { get; set; }
+
+        /// <summary>
+        /// Shear modulus G (N/mm²), when the Dummy block carries a PG= value. Not yet consumed by
+        /// BeamSolver - Euler-Bernoulli only for now - captured ahead of a future Timoshenko
+        /// (shear-deformation) upgrade.
+        /// </summary>
+        public double? ShearModulusGNmm2 { get; set; }
+
         public IList<Support> Supports { get; } = new List<Support>();
         public IList<PointLoad> PointLoads { get; } = new List<PointLoad>();
         public IList<LinearDistributedLoad> DistributedLoads { get; } = new List<LinearDistributedLoad>();

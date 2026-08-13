@@ -1,4 +1,4 @@
-# Continuous Beam Calculator — v0.5.0 **BETA**
+# Continuous Beam Calculator — v0.5.1 **BETA**
 
 Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
 
@@ -29,10 +29,10 @@ Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
    ```
 
    For example, if you extracted the zip to
-   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.0-beta`:
+   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.1-beta`:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.0-beta\install.ps1"
+   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.1-beta\install.ps1"
    ```
 
    You should see:
@@ -78,6 +78,11 @@ drives the same `CBEAMCALC` command underneath, so the results are identical eit
   reading the diagrams.
 - Fixed a text-overlap glitch in the CBPANEL header.
 
+### New in v0.5.1
+
+- The length ruler now marks 0 m at the left end too, so the scale reads start-to-end instead
+  of appearing to begin mid-air.
+
 ## Uninstall
 
 From an admin PowerShell:
@@ -89,7 +94,7 @@ powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1" -Uni
 For example:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.0-beta\install.ps1" -Uninstall
+powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.1-beta\install.ps1" -Uninstall
 ```
 
 That removes the registry entry and the copied files from `C:\ProgramData\ContinuousBeam`.

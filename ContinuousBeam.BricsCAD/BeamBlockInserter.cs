@@ -43,7 +43,8 @@ namespace ContinuousBeam.BricsCAD
         private static Database? referenceDatabase;
 
         public static void InsertBeam(Database database, Point3d position, string name,
-            double areaCm2, double modulusNmm2, double inertiaCm4, double sectionModulusCm3, double lengthMm)
+            double areaCm2, double modulusNmm2, double inertiaCm4, double sectionModulusCm3, double lengthMm,
+            double? eiNmm2 = null, double? shearModulusGNmm2 = null)
         {
             if (lengthMm <= 0.0) throw new InvalidOperationException("Beam length must be greater than zero.");
 
@@ -51,8 +52,13 @@ namespace ContinuousBeam.BricsCAD
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
                 BlockReference reference = InsertReference(database, transaction, blockDefId, position, 1.0);
-                var section = new BeamSectionPreset(name, areaCm2, modulusNmm2, inertiaCm4, sectionModulusCm3);
-                SetAttribute(reference, transaction, "DUMMY_DEF", section.ToDummyDefinition());
+                BeamSectionPreset section = eiNmm2.HasValue
+                    ? BeamSectionPreset.FromEi(name, areaCm2, eiNmm2.Value, sectionModulusCm3)
+                    : new BeamSectionPreset(name, areaCm2, modulusNmm2, inertiaCm4, sectionModulusCm3);
+                string definition = section.ToDummyDefinition();
+                if (shearModulusGNmm2.HasValue)
+                    definition += "\\PG=" + FormatNumber(shearModulusGNmm2.Value) + " N/mm2";
+                SetAttribute(reference, transaction, "DUMMY_DEF", definition);
                 SetDynamicProperty(reference, "Abstand", lengthMm);
                 transaction.Commit();
             }

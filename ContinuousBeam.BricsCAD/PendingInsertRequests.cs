@@ -16,6 +16,12 @@ namespace ContinuousBeam.BricsCAD
         public static double InertiaCm4;
         public static double SectionModulusCm3;
         public static double LengthMm;
+
+        /// <summary>Rigidity E·I in N·mm², set when the panel's EI field overrides E and I; null otherwise.</summary>
+        public static double? EiNmm2;
+
+        /// <summary>Shear modulus G in N/mm², optional - not yet used in the calculation (see BeamModel.ShearModulusGNmm2).</summary>
+        public static double? ShearModulusGNmm2;
     }
 
     internal static class PendingSupportInsert

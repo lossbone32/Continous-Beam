@@ -40,7 +40,8 @@ namespace ContinuousBeam.BricsCAD
             {
                 BeamBlockInserter.InsertBeam(document.Database, pick.Value, PendingBeamInsert.Name,
                     PendingBeamInsert.AreaCm2, PendingBeamInsert.ModulusNmm2, PendingBeamInsert.InertiaCm4,
-                    PendingBeamInsert.SectionModulusCm3, PendingBeamInsert.LengthMm);
+                    PendingBeamInsert.SectionModulusCm3, PendingBeamInsert.LengthMm,
+                    PendingBeamInsert.EiNmm2, PendingBeamInsert.ShearModulusGNmm2);
                 editor.WriteMessage("\nBeam block inserted.");
             }
             catch (System.Exception exception)
@@ -93,7 +94,7 @@ namespace ContinuousBeam.BricsCAD
         {
             Document document = Application.DocumentManager.MdiActiveDocument;
             Editor editor = document.Editor;
-            editor.WriteMessage("\nContinuous Beam Calculator v0.5.0 (beta): reactions, shear and moment diagrams; CBPANEL beam/support/load builder loaded.");
+            editor.WriteMessage("\nContinuous Beam Calculator v0.5.1 (beta): reactions, shear and moment diagrams; CBPANEL beam/support/load builder loaded.");
         }
 
         [CommandMethod("CBEAMCALC")]
