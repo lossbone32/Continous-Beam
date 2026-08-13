@@ -94,7 +94,7 @@ namespace ContinuousBeam.BricsCAD
         {
             Document document = Application.DocumentManager.MdiActiveDocument;
             Editor editor = document.Editor;
-            editor.WriteMessage("\nContinuous Beam Calculator v0.5.1 (beta): reactions, shear and moment diagrams; CBPANEL beam/support/load builder loaded.");
+            editor.WriteMessage("\nContinuous Beam Calculator v0.5.2 (beta): reactions, shear and moment diagrams; CBPANEL beam/support/load builder loaded.");
         }
 
         [CommandMethod("CBEAMCALC")]

@@ -1,4 +1,4 @@
-# Continuous Beam Calculator — v0.5.1 **BETA**
+# Continuous Beam Calculator — v0.5.2 **BETA**
 
 Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
 
@@ -29,10 +29,10 @@ Beam reactions, shear, moment and deflection, drawn straight into BricsCAD.
    ```
 
    For example, if you extracted the zip to
-   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.1-beta`:
+   `C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.2-beta`:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.1-beta\install.ps1"
+   powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.2-beta\install.ps1"
    ```
 
    You should see:
@@ -83,6 +83,19 @@ drives the same `CBEAMCALC` command underneath, so the results are identical eit
 - The length ruler now marks 0 m at the left end too, so the scale reads start-to-end instead
   of appearing to begin mid-air.
 
+### New in v0.5.2
+
+- **CBPANEL now accepts rigidity EI directly** as an alternative to separate Modulus E and
+  Inertia I — useful for sections (like Truform LVL) whose datasheet publishes EI rather than
+  E and I. Fill in EI and it overrides E/I for that beam; leave it blank and E/I are used as
+  before.
+- **New "(Truform)" LVL presets** (95 X 47, 95 X 65, 130 X 77, 150 X 77) sourced from the
+  Truform section properties datasheet, sitting alongside the existing plain E&I entries of
+  the same sizes.
+- **A new optional Shear modulus G field** in CBPANEL. It's captured and stored with the beam
+  but not yet used in the calculation — it's there ahead of a future shear-deformation
+  (Timoshenko) upgrade.
+
 ## Uninstall
 
 From an admin PowerShell:
@@ -94,7 +107,7 @@ powershell -ExecutionPolicy Bypass -File "C:\path\to\extracted\install.ps1" -Uni
 For example:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.1-beta\install.ps1" -Uninstall
+powershell -ExecutionPolicy Bypass -File "C:\00 Work\04 Lisp\Continous Beam\artifacts\ContinuousBeam-v0.5.2-beta\install.ps1" -Uninstall
 ```
 
 That removes the registry entry and the copied files from `C:\ProgramData\ContinuousBeam`.
